@@ -33,7 +33,7 @@ impl Default for Settings {
 impl Settings {
     fn file_path() -> Option<PathBuf> {
         let base = std::env::var_os("APPDATA")?;
-        Some(PathBuf::from(base).join("music-player").join("settings.json"))
+        Some(PathBuf::from(base).join("Mango").join("settings.json"))
     }
 
     pub fn load() -> Self {

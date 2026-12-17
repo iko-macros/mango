@@ -1,14 +1,14 @@
-# music-player
+# Mango
 
-A lightweight, local-first desktop music player written in Rust.
+A lightweight, local-first desktop music player written in Rust, with a frosted-glass ("glassmorphism") UI.
 
 ## Features (v1)
 
 - **Local library** — point it at a folder and it scans recursively for audio files (`mp3`, `flac`, `wav`, `ogg`, `opus`, `m4a`, `aac`, `aiff`, `ape`, `wma`).
 - **Playback** — play/pause, previous/next, seek, and volume.
 - **Search** across title, artist, and album.
-- **Settings** — music folder, volume, and dark/light theme (persisted under `%APPDATA%\music-player`).
-- Matte, flat UI.
+- **Settings** — music folder, volume, and dark/light theme (persisted under `%APPDATA%\Mango`).
+- Matte/frosted glass UI: translucent panels, blurred ambient backdrop, pill controls, and an acid-lime accent.
 
 ## Stack
 

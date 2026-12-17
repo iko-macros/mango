@@ -2,12 +2,14 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use eframe::egui::{self, Align, Layout, RichText};
+use eframe::egui::{
+    self, Align, Color32, CornerRadius, Layout, RichText, Stroke, Vec2,
+};
 
 use crate::library::{self, Track};
 use crate::player::Audio;
 use crate::settings::{Settings, Theme};
-use crate::theme;
+use crate::theme::{self, Palette};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -41,10 +43,16 @@ impl MusicPlayerApp {
             .map(|p| p.display().to_string())
             .unwrap_or_default();
 
+        let page = if std::env::var("MANGO_PAGE").as_deref() == Ok("settings") {
+            Page::Settings
+        } else {
+            Page::Library
+        };
+
         let mut app = Self {
             settings,
             folder_input,
-            page: Page::Library,
+            page,
             search: String::new(),
             library: Vec::new(),
             queue: Vec::new(),
@@ -86,7 +94,8 @@ impl MusicPlayerApp {
     fn play_queue_pos(&mut self) {
         if let Some(&index) = self.queue.get(self.queue_pos) {
             if let Some(track) = self.library.get(index) {
-                self.audio.play_file(&track.path);
+                let path = track.path.clone();
+                self.audio.play_file(&path);
                 self.selected = Some(self.queue_pos);
             }
         }
@@ -100,7 +109,8 @@ impl MusicPlayerApp {
         self.queue = visible;
         self.queue_pos = visible_pos;
         if let Some(track) = self.library.get(index) {
-            self.audio.play_file(&track.path);
+            let path = track.path.clone();
+            self.audio.play_file(&path);
             self.selected = Some(visible_pos);
         }
     }
@@ -176,81 +186,132 @@ impl MusicPlayerApp {
 impl eframe::App for MusicPlayerApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        let p = Palette::for_theme(self.settings.theme);
 
-        theme::apply(&ctx, self.settings.theme);
         self.poll_scan();
-
         if self.audio.finished() {
             self.play_next();
         }
 
-        self.sidebar(ui);
-        self.player_bar(ui);
-        self.central(ui);
+        let screen = ctx.content_rect();
+        theme::paint_backdrop(&p, screen, ui);
 
-        ctx.request_repaint_after(Duration::from_millis(250));
+        self.sidebar(ui, &p);
+        self.player_bar(ui, &p);
+        self.central(ui, &p);
+
+        ctx.request_repaint_after(Duration::from_millis(100));
     }
 }
 
 impl MusicPlayerApp {
-    fn sidebar(&mut self, ui: &mut egui::Ui) {
+    fn sidebar(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        let frame = theme::glass_frame(p, 24, 16.0).outer_margin(12.0);
         egui::Panel::left("sidebar")
             .resizable(false)
-            .exact_size(184.0)
+            .exact_size(212.0)
+            .frame(frame)
             .show(ui, |ui| {
-                ui.add_space(14.0);
-                ui.label(
-                    RichText::new("music-player")
-                        .size(20.0)
-                        .strong()
-                        .color(theme::ACCENT),
-                );
-                ui.add_space(18.0);
+                ui.vertical_centered_justified(|ui| {
+                    ui.add_space(10.0);
+                    ui.label(
+                        RichText::new("Mango")
+                            .size(34.0)
+                            .strong()
+                            .color(p.text),
+                    );
+                    ui.label(
+                        RichText::new("MUSIC PLAYER")
+                            .size(11.0)
+                            .color(theme::ACCENT),
+                    );
+                });
+                ui.add_space(22.0);
 
                 for (page, label) in [(Page::Library, "Library"), (Page::Settings, "Settings")] {
-                    if ui
-                        .selectable_label(page == self.page, RichText::new(label).size(15.0))
-                        .clicked()
-                    {
+                    let active = page == self.page;
+                    let text = if active {
+                        RichText::new(label).size(15.0).color(theme::ACCENT_TEXT).strong()
+                    } else {
+                        RichText::new(label).size(15.0).color(p.text)
+                    };
+                    let btn = egui::Button::new(text)
+                        .min_size(Vec2::new(ui.available_width(), 36.0))
+                        .corner_radius(CornerRadius::same(18));
+                    let btn = if active {
+                        btn.fill(theme::ACCENT).stroke(Stroke::new(1.0, theme::ACCENT))
+                    } else {
+                        btn.fill(p.button).stroke(Stroke::NONE)
+                    };
+                    if ui.add(btn).clicked() {
                         self.page = page;
                     }
                 }
 
-                ui.add_space(16.0);
-                ui.separator();
-                ui.add_space(8.0);
-                ui.label(
-                    RichText::new(format!("{} tracks", self.library.len()))
-                        .color(ui.visuals().weak_text_color()),
-                );
-                ui.label(
-                    RichText::new(&self.status).color(ui.visuals().weak_text_color()),
-                );
+                ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
+                    ui.add_space(4.0);
+                    theme::glass_pill(p, 18, 10.0).show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.label(
+                            RichText::new(&self.status)
+                                .size(12.0)
+                                .color(p.text_dim),
+                        );
+                        ui.label(
+                            RichText::new(format!("{} tracks", self.library.len()))
+                                .size(13.0)
+                                .color(p.text)
+                                .strong(),
+                        );
+                    });
+                });
             });
     }
 
-    fn player_bar(&mut self, ui: &mut egui::Ui) {
+    fn glass_button(ui: &mut egui::Ui, p: &Palette, label: &str, active: bool) -> egui::Response {
+        let text = if active {
+            RichText::new(label).size(16.0).color(theme::ACCENT_TEXT).strong()
+        } else {
+            RichText::new(label).size(16.0).color(p.text)
+        };
+        let btn = egui::Button::new(text)
+            .min_size(Vec2::new(44.0, 38.0))
+            .corner_radius(CornerRadius::same(19));
+        let btn = if active {
+            btn.fill(theme::ACCENT).stroke(Stroke::new(1.0, theme::ACCENT))
+        } else {
+            btn.fill(p.button).stroke(Stroke::new(
+                1.0,
+                Color32::from_rgba_unmultiplied(255, 255, 255, 26),
+            ))
+        };
+        ui.add(btn)
+    }
+
+    fn player_bar(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        let frame = theme::glass_frame(p, 24, 12.0).outer_margin(12.0);
         egui::Panel::bottom("player")
             .resizable(false)
-            .exact_size(92.0)
+            .exact_size(104.0)
+            .frame(frame)
             .show(ui, |ui| {
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     // Now playing
-                    ui.allocate_ui(egui::vec2(280.0, 64.0), |ui| {
+                    ui.allocate_ui(Vec2::new(220.0, 60.0), |ui| {
                         ui.vertical_centered(|ui| {
                             if let Some(track) = self.current_track() {
                                 let title = track.title.clone();
                                 let artist = track.artist.clone();
                                 ui.add(
-                                    egui::Label::new(RichText::new(title).size(15.0).strong())
-                                        .truncate(),
+                                    egui::Label::new(
+                                        RichText::new(title).size(15.0).strong().color(p.text),
+                                    )
+                                    .truncate(),
                                 );
                                 ui.add(
                                     egui::Label::new(
-                                        RichText::new(artist)
-                                            .size(13.0)
-                                            .color(ui.visuals().weak_text_color()),
+                                        RichText::new(artist).size(13.0).color(p.text_dim),
                                     )
                                     .truncate(),
                                 );
@@ -258,7 +319,8 @@ impl MusicPlayerApp {
                                 ui.add(
                                     egui::Label::new(
                                         RichText::new("Nothing playing")
-                                            .color(ui.visuals().weak_text_color()),
+                                            .size(13.0)
+                                            .color(p.text_dim),
                                     )
                                     .truncate(),
                                 );
@@ -269,25 +331,18 @@ impl MusicPlayerApp {
                     // Controls and seek bar
                     ui.vertical(|ui| {
                         ui.horizontal(|ui| {
-                            ui.with_layout(
-                                Layout::centered_and_justified(egui::Direction::LeftToRight),
-                                |ui| {
-                                    if ui.button("\u{23EE}").clicked() {
-                                        self.play_prev();
-                                    }
-                                    let label = if self.audio.is_paused() {
-                                        "\u{25B6}"
-                                    } else {
-                                        "\u{23F8}"
-                                    };
-                                    if ui.button(label).clicked() {
-                                        self.audio.toggle_pause();
-                                    }
-                                    if ui.button("\u{23ED}").clicked() {
-                                        self.play_next();
-                                    }
-                                },
-                            );
+                            ui.add_space(8.0);
+                            if Self::glass_button(ui, p, "\u{25C0}\u{25C0}", false).clicked() {
+                                self.play_prev();
+                            }
+                            let playing = !self.audio.is_paused();
+                            let label = if self.audio.is_paused() { "\u{25B6}" } else { "\u{2016}" };
+                            if Self::glass_button(ui, p, label, playing).clicked() {
+                                self.audio.toggle_pause();
+                            }
+                            if Self::glass_button(ui, p, "\u{25B6}\u{25B6}", false).clicked() {
+                                self.play_next();
+                            }
                         });
 
                         let total = self
@@ -297,64 +352,105 @@ impl MusicPlayerApp {
                         let pos = self.audio.position().as_secs_f32();
                         let mut target = pos.clamp(0.0, total.max(0.0));
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(fmt_dur(pos)).monospace().size(12.0));
-                            let slider = egui::Slider::new(&mut target, 0.0..=total.max(0.1))
-                                .show_value(false);
-                            if ui.add(slider).changed() {
+                            ui.label(
+                                RichText::new(fmt_dur(pos))
+                                    .monospace()
+                                    .size(12.0)
+                                    .color(p.text_dim),
+                            );
+                            let width = (ui.available_width() - 90.0).max(120.0);
+                            let slider = theme::glass_slider(
+                                ui,
+                                &mut target,
+                                0.0..=total.max(0.1),
+                                width,
+                                p,
+                            );
+                            if slider.changed() {
                                 self.audio.seek(Duration::from_secs_f32(target));
                             }
-                            ui.label(RichText::new(fmt_dur(total)).monospace().size(12.0));
+                            ui.label(
+                                RichText::new(fmt_dur(total))
+                                    .monospace()
+                                    .size(12.0)
+                                    .color(p.text_dim),
+                            );
                         });
                     });
 
                     // Volume
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let slider =
-                            egui::Slider::new(&mut self.settings.volume, 0.0..=1.0)
-                                .show_value(false);
-                        if ui.add(slider).changed() {
+                        let width = 100.0;
+                        let slider = theme::glass_slider(
+                            ui,
+                            &mut self.settings.volume,
+                            0.0..=1.0,
+                            width,
+                            p,
+                        );
+                        if slider.changed() {
                             self.audio.set_volume(self.settings.volume);
                         }
-                        ui.label("\u{1F50A}");
+                        ui.label(RichText::new("VOL").size(11.0).color(p.text_dim));
                     });
                 });
             });
     }
 
-    fn central(&mut self, ui: &mut egui::Ui) {
-        egui::CentralPanel::default().show(ui, |ui| match self.page {
-            Page::Library => self.library_page(ui),
-            Page::Settings => self.settings_page(ui),
+    fn central(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        let frame = theme::glass_frame(p, 24, 18.0).outer_margin(12.0);
+        egui::CentralPanel::default().frame(frame).show(ui, |ui| match self.page {
+            Page::Library => self.library_page(ui, p),
+            Page::Settings => self.settings_page(ui, p),
         });
     }
 
-    fn library_page(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(4.0);
+    fn library_page(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        ui.add_space(2.0);
         ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.search)
-                    .hint_text("Search title, artist, album")
-                    .desired_width(280.0),
-            );
-            if ui.button("Rescan").clicked() {
+            // Pill search field with magnifier glyph.
+            let w = (ui.available_width() - 110.0).max(200.0);
+            theme::glass_pill(p, 18, 6.0).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("\u{2315}").size(15.0).color(p.text_dim));
+                    let edit = egui::TextEdit::singleline(&mut self.search)
+                        .hint_text("Search title, artist, album")
+                        .desired_width(w)
+                        .frame(egui::Frame::NONE);
+                    ui.add(edit);
+                });
+            });
+            let rescan = egui::Button::new(RichText::new("Rescan").size(14.0).color(p.text))
+                .corner_radius(CornerRadius::same(18))
+                .fill(p.button)
+                .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 26)))
+                .min_size(Vec2::new(90.0, 32.0));
+            if ui.add(rescan).clicked() {
                 self.start_scan();
             }
             if self.scanning {
                 ui.spinner();
             }
         });
-        ui.add_space(6.0);
+        ui.add_space(10.0);
         ui.separator();
-        ui.add_space(6.0);
+        ui.add_space(8.0);
 
         if self.library.is_empty() {
             ui.vertical_centered(|ui| {
-                ui.add_space(80.0);
-                ui.label(RichText::new("No music loaded").size(20.0).strong());
+                ui.add_space(70.0);
+                ui.label(RichText::new("No music loaded").size(24.0).strong().color(p.text));
                 ui.add_space(6.0);
-                ui.label("Add a music folder to get started.");
-                ui.add_space(10.0);
-                if ui.button("Open Settings").clicked() {
+                ui.label(RichText::new("Add a music folder to get started.").color(p.text_dim));
+                ui.add_space(14.0);
+                let btn = egui::Button::new(
+                    RichText::new("Open Settings").size(15.0).color(theme::ACCENT_TEXT).strong(),
+                )
+                .corner_radius(CornerRadius::same(18))
+                .fill(theme::ACCENT)
+                .stroke(Stroke::new(1.0, theme::ACCENT))
+                .min_size(Vec2::new(150.0, 38.0));
+                if ui.add(btn).clicked() {
                     self.page = Page::Settings;
                 }
             });
@@ -370,99 +466,186 @@ impl MusicPlayerApp {
                     let is_current = self.queue.get(self.queue_pos) == Some(&index);
                     let is_selected = self.selected == Some(pos);
 
-                    let row = {
-                        let track = &self.library[index];
-                        let icon = if is_current { "\u{266A}  " } else { "    " };
-                        format!(
-                            "{} {}  \u{00B7}  {}  \u{00B7}  {}  \u{00B7}  {}",
-                            icon,
-                            track.title,
-                            track.artist,
-                            track.album,
-                            fmt_dur(track.duration.as_secs_f32())
+                    let (title, meta, dur) = {
+                        let t = &self.library[index];
+                        (
+                            t.title.clone(),
+                            format!("{}  \u{00B7}  {}", t.artist, t.album),
+                            fmt_dur(t.duration.as_secs_f32()),
                         )
                     };
 
-                    let mut rich = RichText::new(row).size(14.0);
-                    if is_current {
-                        rich = rich.color(theme::ACCENT);
-                    }
+                    let row_bg = if is_current {
+                        Color32::from_rgba_unmultiplied(0xc6, 0xf2, 0x4a, 40)
+                    } else if is_selected {
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 28)
+                    } else {
+                        Color32::TRANSPARENT
+                    };
+                    let stroke = if is_current {
+                        Stroke::new(1.0, Color32::from_rgba_unmultiplied(0xc6, 0xf2, 0x4a, 120))
+                    } else {
+                        Stroke::NONE
+                    };
 
-                    let response = ui.selectable_label(is_current || is_selected, rich);
-                    if response.clicked() {
+                    let row = egui::Frame::new()
+                        .fill(row_bg)
+                        .stroke(stroke)
+                        .corner_radius(CornerRadius::same(16))
+                        .inner_margin(egui::Margin::symmetric(0, 0));
+                    let resp = ui
+                        .allocate_ui(Vec2::new(ui.available_width(), 30.0), |ui| {
+                            row.show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    let icon = if is_current { "\u{25B6}" } else { "\u{266A}" };
+                                    ui.label(
+                                        RichText::new(icon)
+                                            .size(12.0)
+                                            .color(if is_current { theme::ACCENT } else { p.text_dim }),
+                                    );
+                                    let title_rich = if is_current {
+                                        RichText::new(title).size(14.0).strong().color(theme::ACCENT)
+                                    } else {
+                                        RichText::new(title).size(14.0).color(p.text)
+                                    };
+                                    ui.add(egui::Label::new(title_rich).truncate());
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        ui.label(
+                                            RichText::new(dur)
+                                                .monospace()
+                                                .size(12.0)
+                                                .color(p.text_dim),
+                                        );
+                                        ui.add_space(4.0);
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(meta).size(12.5).color(p.text_dim),
+                                            )
+                                            .truncate(),
+                                        );
+                                    });
+                                });
+                            });
+                        })
+                        .response
+                        .interact(egui::Sense::click());
+
+                    if resp.clicked() {
                         self.selected = Some(pos);
                     }
-                    if response.double_clicked() {
+                    if resp.double_clicked() {
                         self.play_at(pos);
                     }
                 }
             });
     }
 
-    fn settings_page(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(6.0);
-        ui.heading("Settings");
+    fn settings_page(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        ui.add_space(2.0);
+        ui.heading(RichText::new("Settings").size(26.0).color(p.text));
         ui.add_space(12.0);
 
-        ui.label(RichText::new("Music folder").strong());
-        ui.horizontal(|ui| {
-            let edit = egui::TextEdit::singleline(&mut self.folder_input)
-                .hint_text("Choose a folder\u{2026}")
-                .desired_width(360.0);
-            let response = ui.add(edit);
-            if ui.button("Browse\u{2026}").clicked() {
-                if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                    self.folder_input = dir.display().to_string();
+        // Music folder card
+        theme::glass_pill(p, 18, 14.0).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(RichText::new("Music folder").strong().color(p.text));
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                let edit = egui::TextEdit::singleline(&mut self.folder_input)
+                    .hint_text("Choose a folder\u{2026}")
+                    .desired_width(300.0);
+                let response = ui.add(edit);
+                let browse = egui::Button::new(RichText::new("Browse\u{2026}").color(p.text))
+                    .corner_radius(CornerRadius::same(16))
+                    .fill(p.button)
+                    .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 26)));
+                if ui.add(browse).clicked() {
+                    if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                        self.folder_input = dir.display().to_string();
+                        self.apply_folder();
+                    }
+                }
+                if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     self.apply_folder();
                 }
-            }
-            if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                self.apply_folder();
-            }
-        });
-        ui.label(
-            RichText::new("Audio files are scanned recursively (mp3, flac, wav, ogg, m4a, \u{2026}).")
+            });
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new(
+                    "Audio files are scanned recursively (mp3, flac, wav, ogg, m4a, \u{2026}).",
+                )
                 .size(12.0)
-                .color(ui.visuals().weak_text_color()),
-        );
-
-        ui.add_space(16.0);
-        ui.separator();
-        ui.add_space(12.0);
-
-        ui.label(RichText::new("Volume").strong());
-        ui.horizontal(|ui| {
-            ui.label("\u{1F50A}");
-            let response = ui.add(egui::Slider::new(&mut self.settings.volume, 0.0..=1.0));
-            if response.changed() {
-                self.audio.set_volume(self.settings.volume);
-                self.settings.save();
-            }
+                .color(p.text_dim),
+            );
         });
 
-        ui.add_space(12.0);
+        ui.add_space(14.0);
 
-        ui.label(RichText::new("Appearance").strong());
-        ui.horizontal(|ui| {
-            let dark = ui.selectable_value(&mut self.settings.theme, Theme::Dark, "Dark");
-            let light = ui.selectable_value(&mut self.settings.theme, Theme::Light, "Light");
-            if dark.changed() || light.changed() {
-                self.settings.save();
-            }
+        // Volume + theme
+        theme::glass_pill(p, 18, 14.0).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(RichText::new("Volume").strong().color(p.text));
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Volume").color(p.text_dim));
+                let resp = theme::glass_slider(ui, &mut self.settings.volume, 0.0..=1.0, 240.0, p);
+                if resp.changed() {
+                    self.audio.set_volume(self.settings.volume);
+                    self.settings.save();
+                }
+                ui.label(
+                    RichText::new(format!("{:.0}%", self.settings.volume * 100.0))
+                        .monospace()
+                        .size(12.0)
+                        .color(p.text_dim),
+                );
+            });
+
+            ui.add_space(8.0);
+            ui.separator();
+            ui.add_space(8.0);
+
+            ui.label(RichText::new("Appearance").strong().color(p.text));
+            ui.horizontal(|ui| {
+                for (theme, label) in [(Theme::Dark, "Dark"), (Theme::Light, "Light")] {
+                    let active = self.settings.theme == theme;
+                    let text = if active {
+                        RichText::new(label).size(14.0).color(theme::ACCENT_TEXT).strong()
+                    } else {
+                        RichText::new(label).size(14.0).color(p.text)
+                    };
+                    let btn = egui::Button::new(text)
+                        .corner_radius(CornerRadius::same(16))
+                        .min_size(Vec2::new(90.0, 32.0))
+                        .fill(if active { theme::ACCENT } else { p.button })
+                        .stroke(Stroke::new(
+                            1.0,
+                            if active {
+                                theme::ACCENT
+                            } else {
+                                Color32::from_rgba_unmultiplied(255, 255, 255, 26)
+                            },
+                        ));
+                    if ui.add(btn).clicked() && !active {
+                        self.settings.theme = theme;
+                        self.settings.save();
+                    }
+                }
+            });
         });
 
-        ui.add_space(20.0);
-
+        ui.add_space(18.0);
         ui.horizontal(|ui| {
-            if ui.button("Rescan library").clicked() {
+            let rescan = egui::Button::new(RichText::new("Rescan library").color(p.text))
+                .corner_radius(CornerRadius::same(16))
+                .fill(p.button)
+                .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 26)));
+            if ui.add(rescan).clicked() {
                 self.start_scan();
             }
             if self.scanning {
                 ui.spinner();
             }
-            ui.label(
-                RichText::new(&self.status).color(ui.visuals().weak_text_color()),
-            );
+            ui.label(RichText::new(&self.status).size(12.0).color(p.text_dim));
         });
     }
 }
