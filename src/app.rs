@@ -35,7 +35,7 @@ pub struct MusicPlayerApp {
 impl MusicPlayerApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let settings = Settings::load();
-        theme::apply(&cc.egui_ctx, settings.theme);
+        theme::apply(&cc.egui_ctx, settings.theme, &settings.accent);
 
         let folder_input = settings
             .music_folder
@@ -186,7 +186,7 @@ impl MusicPlayerApp {
 impl eframe::App for MusicPlayerApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        let p = Palette::for_theme(self.settings.theme);
+        let p = Palette::for_theme(self.settings.theme, &self.settings.accent);
 
         self.poll_scan();
         if self.audio.finished() {
@@ -223,7 +223,7 @@ impl MusicPlayerApp {
                     ui.label(
                         RichText::new("MUSIC PLAYER")
                             .size(11.0)
-                            .color(theme::ACCENT),
+                            .color(p.accent),
                     );
                 });
                 ui.add_space(22.0);
@@ -231,7 +231,7 @@ impl MusicPlayerApp {
                 for (page, label) in [(Page::Library, "Library"), (Page::Settings, "Settings")] {
                     let active = page == self.page;
                     let text = if active {
-                        RichText::new(label).size(15.0).color(theme::ACCENT_TEXT).strong()
+                        RichText::new(label).size(15.0).color(p.accent_text).strong()
                     } else {
                         RichText::new(label).size(15.0).color(p.text)
                     };
@@ -239,7 +239,7 @@ impl MusicPlayerApp {
                         .min_size(Vec2::new(ui.available_width(), 36.0))
                         .corner_radius(CornerRadius::same(18));
                     let btn = if active {
-                        btn.fill(theme::ACCENT).stroke(Stroke::new(1.0, theme::ACCENT))
+                        btn.fill(p.accent).stroke(Stroke::new(1.0, p.accent))
                     } else {
                         btn.fill(p.button).stroke(Stroke::NONE)
                     };
@@ -270,7 +270,7 @@ impl MusicPlayerApp {
 
     fn glass_button(ui: &mut egui::Ui, p: &Palette, label: &str, active: bool) -> egui::Response {
         let text = if active {
-            RichText::new(label).size(16.0).color(theme::ACCENT_TEXT).strong()
+            RichText::new(label).size(16.0).color(p.accent_text).strong()
         } else {
             RichText::new(label).size(16.0).color(p.text)
         };
@@ -278,7 +278,7 @@ impl MusicPlayerApp {
             .min_size(Vec2::new(44.0, 38.0))
             .corner_radius(CornerRadius::same(19));
         let btn = if active {
-            btn.fill(theme::ACCENT).stroke(Stroke::new(1.0, theme::ACCENT))
+            btn.fill(p.accent).stroke(Stroke::new(1.0, p.accent))
         } else {
             btn.fill(p.button).stroke(Stroke::new(
                 1.0,
@@ -444,11 +444,11 @@ impl MusicPlayerApp {
                 ui.label(RichText::new("Add a music folder to get started.").color(p.text_dim));
                 ui.add_space(14.0);
                 let btn = egui::Button::new(
-                    RichText::new("Open Settings").size(15.0).color(theme::ACCENT_TEXT).strong(),
+                    RichText::new("Open Settings").size(15.0).color(p.accent_text).strong(),
                 )
                 .corner_radius(CornerRadius::same(18))
-                .fill(theme::ACCENT)
-                .stroke(Stroke::new(1.0, theme::ACCENT))
+                .fill(p.accent)
+                .stroke(Stroke::new(1.0, p.accent))
                 .min_size(Vec2::new(150.0, 38.0));
                 if ui.add(btn).clicked() {
                     self.page = Page::Settings;
@@ -476,14 +476,18 @@ impl MusicPlayerApp {
                     };
 
                     let row_bg = if is_current {
-                        Color32::from_rgba_unmultiplied(0xc6, 0xf2, 0x4a, 40)
+                        {
+                            let a = p.accent;
+                            Color32::from_rgba_unmultiplied(a.r(), a.g(), a.b(), 40)
+                        }
                     } else if is_selected {
                         Color32::from_rgba_unmultiplied(255, 255, 255, 28)
                     } else {
                         Color32::TRANSPARENT
                     };
                     let stroke = if is_current {
-                        Stroke::new(1.0, Color32::from_rgba_unmultiplied(0xc6, 0xf2, 0x4a, 120))
+                        let a = p.accent;
+                        Stroke::new(1.0, Color32::from_rgba_unmultiplied(a.r(), a.g(), a.b(), 120))
                     } else {
                         Stroke::NONE
                     };
@@ -501,10 +505,10 @@ impl MusicPlayerApp {
                                     ui.label(
                                         RichText::new(icon)
                                             .size(12.0)
-                                            .color(if is_current { theme::ACCENT } else { p.text_dim }),
+                                            .color(if is_current { p.accent } else { p.text_dim }),
                                     );
                                     let title_rich = if is_current {
-                                        RichText::new(title).size(14.0).strong().color(theme::ACCENT)
+                                        RichText::new(title).size(14.0).strong().color(p.accent)
                                     } else {
                                         RichText::new(title).size(14.0).color(p.text)
                                     };
@@ -609,18 +613,18 @@ impl MusicPlayerApp {
                 for (theme, label) in [(Theme::Dark, "Dark"), (Theme::Light, "Light")] {
                     let active = self.settings.theme == theme;
                     let text = if active {
-                        RichText::new(label).size(14.0).color(theme::ACCENT_TEXT).strong()
+                        RichText::new(label).size(14.0).color(p.accent_text).strong()
                     } else {
                         RichText::new(label).size(14.0).color(p.text)
                     };
                     let btn = egui::Button::new(text)
                         .corner_radius(CornerRadius::same(16))
                         .min_size(Vec2::new(90.0, 32.0))
-                        .fill(if active { theme::ACCENT } else { p.button })
+                        .fill(if active { p.accent } else { p.button })
                         .stroke(Stroke::new(
                             1.0,
                             if active {
-                                theme::ACCENT
+                                p.accent
                             } else {
                                 Color32::from_rgba_unmultiplied(255, 255, 255, 26)
                             },
@@ -629,6 +633,29 @@ impl MusicPlayerApp {
                         self.settings.theme = theme;
                         self.settings.save();
                     }
+                }
+            });
+
+            ui.add_space(10.0);
+            ui.separator();
+            ui.add_space(8.0);
+            ui.label(RichText::new("Accent color").strong().color(p.text));
+            ui.horizontal_wrapped(|ui| {
+                for (name, hex) in crate::settings::ACCENTS {
+                    let color = theme::parse_hex(hex);
+                    let selected = self.settings.accent.eq_ignore_ascii_case(hex);
+                    if self.accent_swatch(ui, p, name, color, selected) {
+                        self.settings.accent = hex.to_string();
+                        self.settings.save();
+                    }
+                }
+                ui.add_space(6.0);
+                // Free color picker for any custom accent.
+                let mut custom = theme::parse_hex(&self.settings.accent);
+                let tr = ui.color_edit_button_srgba(&mut custom);
+                if tr.changed() {
+                    self.settings.accent = format!("#{:02x}{:02x}{:02x}", custom.r(), custom.g(), custom.b());
+                    self.settings.save();
                 }
             });
         });
@@ -647,6 +674,32 @@ impl MusicPlayerApp {
             }
             ui.label(RichText::new(&self.status).size(12.0).color(p.text_dim));
         });
+    }
+}
+
+impl MusicPlayerApp {
+    /// A round swatch for one named accent; returns true when clicked.
+    fn accent_swatch(
+        &self,
+        ui: &mut egui::Ui,
+        p: &Palette,
+        name: &str,
+        color: Color32,
+        selected: bool,
+    ) -> bool {
+        let size = Vec2::new(34.0, 34.0);
+        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+        let center = rect.center();
+        let painter = ui.painter();
+        let radius = 14.0;
+        painter.circle_filled(center, radius, color);
+        if selected {
+            painter.circle_stroke(center, radius + 2.5, Stroke::new(2.0, p.text));
+            painter.circle_stroke(center, radius + 5.0, Stroke::new(1.0, color));
+        } else if response.hovered() {
+            painter.circle_stroke(center, radius + 2.0, Stroke::new(1.0, p.text_dim));
+        }
+        response.clone().on_hover_text(name).clicked()
     }
 }
 

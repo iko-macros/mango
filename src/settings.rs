@@ -1,6 +1,16 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+/// Accent colors offered in the Appearance settings.
+pub const ACCENTS: [(&str, &str); 6] = [
+    ("Lime", "#c6f24a"),
+    ("Mango", "#f9b234"),
+    ("Cyan", "#59d8f5"),
+    ("Rose", "#f472b6"),
+    ("Violet", "#a78bfa"),
+    ("Coral", "#ff7a5c"),
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Theme {
     Dark,
@@ -18,6 +28,13 @@ pub struct Settings {
     pub music_folder: Option<PathBuf>,
     pub volume: f32,
     pub theme: Theme,
+    /// Accent color as `#rrggbb`.
+    #[serde(default = "default_accent")]
+    pub accent: String,
+}
+
+fn default_accent() -> String {
+    ACCENTS[0].1.to_string()
 }
 
 impl Default for Settings {
@@ -26,6 +43,7 @@ impl Default for Settings {
             music_folder: None,
             volume: 0.8,
             theme: Theme::Dark,
+            accent: default_accent(),
         }
     }
 }

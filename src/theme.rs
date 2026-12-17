@@ -3,12 +3,42 @@ use eframe::egui::{
 };
 use crate::settings::Theme;
 
-/// Acid-lime accent from the reference (active toggles / slider fill).
-pub const ACCENT: Color32 = Color32::from_rgb(0xc6, 0xf2, 0x4a);
-/// Text color used on top of the accent.
-pub const ACCENT_TEXT: Color32 = Color32::from_rgb(0x16, 0x1d, 0x08);
+/// Parse `#rrggbb` (or `#rgb`) into a Color32, falling back to the default lime.
+pub fn parse_hex(hex: &str) -> Color32 {
+    let h = hex.trim().trim_start_matches('#');
+    let digits = match h.len() {
+        3 => format!(
+            "{}{}{}{}{}{}",
+            &h[0..1],
+            &h[0..1],
+            &h[1..2],
+            &h[1..2],
+            &h[2..3],
+            &h[2..3]
+        ),
+        6 => h.to_string(),
+        _ => return Color32::from_rgb(0xc6, 0xf2, 0x4a),
+    };
+    let r = u8::from_str_radix(&digits[0..2], 16).unwrap_or(0xc6);
+    let g = u8::from_str_radix(&digits[2..4], 16).unwrap_or(0xf2);
+    let b = u8::from_str_radix(&digits[4..6], 16).unwrap_or(0x4a);
+    Color32::from_rgb(r, g, b)
+}
 
-/// Palette for the two themes.
+/// Pick black or white text for good contrast on top of the given accent.
+pub fn accent_text(accent: Color32) -> Color32 {
+    // Relative luminance (sRGB, perceptual approximation).
+    let lum = 0.2126 * (accent.r() as f32 / 255.0).powf(2.2)
+        + 0.7152 * (accent.g() as f32 / 255.0).powf(2.2)
+        + 0.0722 * (accent.b() as f32 / 255.0).powf(2.2);
+    if lum > 0.55 {
+        Color32::from_rgb(0x16, 0x1d, 0x08)
+    } else {
+        Color32::from_rgb(0xff, 0xff, 0xff)
+    }
+}
+
+/// Palette for the two themes plus the chosen accent.
 pub struct Palette {
     pub bg: Color32,
     pub panel: Color32,
@@ -21,10 +51,12 @@ pub struct Palette {
     pub slider_track: Color32,
     pub slider_thumb: Color32,
     pub is_dark: bool,
+    pub accent: Color32,
+    pub accent_text: Color32,
 }
 
 impl Palette {
-    pub fn dark() -> Self {
+    pub fn dark(accent: Color32) -> Self {
         Self {
             bg: Color32::from_rgb(0x0a, 0x0b, 0x0e),
             // Frosted glass: translucent so the blurred backdrop tints the panels.
@@ -38,10 +70,12 @@ impl Palette {
             slider_track: Color32::from_rgba_unmultiplied(255, 255, 255, 26),
             slider_thumb: Color32::from_rgb(0xf4, 0xf5, 0xf6),
             is_dark: true,
+            accent,
+            accent_text: accent_text(accent),
         }
     }
 
-    pub fn light() -> Self {
+    pub fn light(accent: Color32) -> Self {
         Self {
             bg: Color32::from_rgb(0xdf, 0xe3, 0xe8),
             panel: Color32::from_rgba_unmultiplied(255, 255, 255, 185),
@@ -54,20 +88,23 @@ impl Palette {
             slider_track: Color32::from_rgba_unmultiplied(0, 0, 0, 22),
             slider_thumb: Color32::from_rgb(0x1a, 0x1c, 0x20),
             is_dark: false,
+            accent,
+            accent_text: accent_text(accent),
         }
     }
 
-    pub fn for_theme(theme: Theme) -> Self {
+    pub fn for_theme(theme: Theme, accent_hex: &str) -> Self {
+        let accent = parse_hex(accent_hex);
         match theme {
-            Theme::Dark => Self::dark(),
-            Theme::Light => Self::light(),
+            Theme::Dark => Self::dark(accent),
+            Theme::Light => Self::light(accent),
         }
     }
 }
 
-/// Apply the palette + derived egui visuals for the active theme.
-pub fn apply(ctx: &egui::Context, theme: Theme) {
-    let p = Palette::for_theme(theme);
+/// Apply the palette + derived egui visuals for the active theme and accent.
+pub fn apply(ctx: &egui::Context, theme: Theme, accent_hex: &str) {
+    let p = Palette::for_theme(theme, accent_hex);
     let mut v = if p.is_dark {
         egui::Visuals::dark()
     } else {
@@ -83,10 +120,10 @@ pub fn apply(ctx: &egui::Context, theme: Theme) {
     v.faint_bg_color = p.badge;
     v.override_text_color = Some(p.text);
     v.weak_text_color = Some(p.text_dim);
-    v.hyperlink_color = ACCENT;
+    v.hyperlink_color = p.accent;
 
-    v.selection.bg_fill = ACCENT;
-    v.selection.stroke = Stroke::new(1.0, ACCENT_TEXT);
+    v.selection.bg_fill = p.accent;
+    v.selection.stroke = Stroke::new(1.0, p.accent_text);
 
     // Widgets: translucent dark "glass" with thin light borders, pill corners.
     let glass = if p.is_dark {
@@ -229,7 +266,7 @@ pub fn glass_slider(
         let fill_w = (rect.width() * t).max(if t > 0.0 { track_h } else { 0.0 });
         if fill_w > 0.0 {
             let fill_rect = egui::Rect::from_min_size(track_rect.min, Vec2::new(fill_w, track_h));
-            painter.rect_filled(fill_rect, track_r, ACCENT);
+            painter.rect_filled(fill_rect, track_r, p.accent);
         }
 
         // Handle
