@@ -31,3 +31,8 @@ __pycache__/
 
 # Local music library and listening data
 music-library/
+
+
+# Added by cargo
+
+/target

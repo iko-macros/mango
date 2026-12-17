@@ -1,0 +1,22 @@
+[package]
+name = "music-player"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+eframe = { version = "0.38.1", default-features = false, features = ["glow", "default_fonts", "clipboard"] }
+lofty = "0.26.0"
+rfd = "0.18.0"
+rodio = { version = "0.23.0", default-features = false, features = [
+    "playback",
+    "symphonia-flac",
+    "symphonia-mp3",
+    "symphonia-isomp4",
+    "symphonia-vorbis",
+    "symphonia-wav",
+    "symphonia-ogg",
+    "symphonia-aac",
+    "symphonia-pcm",
+] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"

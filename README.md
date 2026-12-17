@@ -1,7 +1,32 @@
 # music-player
 
-A custom desktop music player.
+A lightweight, local-first desktop music player written in Rust.
 
-## Status
+## Features (v1)
 
-Project setup in progress. The tech stack and run instructions will be added here once decided.
+- **Local library** — point it at a folder and it scans recursively for audio files (`mp3`, `flac`, `wav`, `ogg`, `opus`, `m4a`, `aac`, `aiff`, `ape`, `wma`).
+- **Playback** — play/pause, previous/next, seek, and volume.
+- **Search** across title, artist, and album.
+- **Settings** — music folder, volume, and dark/light theme (persisted under `%APPDATA%\music-player`).
+- Matte, flat UI.
+
+## Stack
+
+- **UI:** [egui](https://github.com/emilk/egui) / [eframe](https://github.com/emilk/egui/tree/main/crates/eframe) (glow backend)
+- **Audio:** [rodio](https://github.com/RustAudio/rodio) + symphonia
+- **Metadata:** [lofty](https://github.com/Serial-ATA/lofty-rs)
+- **Settings:** serde + serde_json
+- **File dialog:** [rfd](https://github.com/PolyMeilex/rfd)
+
+## Build & run
+
+Requires a stable Rust toolchain plus a C linker for the chosen target.
+
+```sh
+cargo run --release
+```
+
+## Notes
+
+- Set your music folder under **Settings** (use **Browse…**), then it scans and populates the library.
+- Audio files are read in place — nothing is copied, uploaded, or modified.
