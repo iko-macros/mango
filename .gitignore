@@ -1,0 +1,33 @@
+# OS and editor artifacts
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+
+# Dependencies and build output
+node_modules/
+dist/
+build/
+out/
+target/
+.venv/
+__pycache__/
+*.log
+
+# Local test media (don't commit copyrighted or personal audio)
+*.mp3
+*.m4a
+*.flac
+*.wav
+*.ogg
+*.opus
+*.aac
+
+# Local music library and listening data
+music-library/
