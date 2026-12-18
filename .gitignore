@@ -36,3 +36,6 @@ music-library/
 # Added by cargo
 
 /target
+
+# Local release staging
+/dist/

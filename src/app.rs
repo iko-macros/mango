@@ -17,7 +17,7 @@ enum Page {
     Settings,
 }
 
-pub struct MusicPlayerApp {
+pub struct MangoApp {
     settings: Settings,
     folder_input: String,
     page: Page,
@@ -32,7 +32,7 @@ pub struct MusicPlayerApp {
     status: String,
 }
 
-impl MusicPlayerApp {
+impl MangoApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let settings = Settings::load();
         theme::apply(&cc.egui_ctx, settings.theme, &settings.accent);
@@ -183,7 +183,7 @@ impl MusicPlayerApp {
     }
 }
 
-impl eframe::App for MusicPlayerApp {
+impl eframe::App for MangoApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let p = Palette::for_theme(self.settings.theme, &self.settings.accent);
@@ -204,7 +204,7 @@ impl eframe::App for MusicPlayerApp {
     }
 }
 
-impl MusicPlayerApp {
+impl MangoApp {
     fn sidebar(&mut self, ui: &mut egui::Ui, p: &Palette) {
         let frame = theme::glass_frame(p, 24, 16.0).outer_margin(12.0);
         egui::Panel::left("sidebar")
@@ -268,26 +268,6 @@ impl MusicPlayerApp {
             });
     }
 
-    fn glass_button(ui: &mut egui::Ui, p: &Palette, label: &str, active: bool) -> egui::Response {
-        let text = if active {
-            RichText::new(label).size(16.0).color(p.accent_text).strong()
-        } else {
-            RichText::new(label).size(16.0).color(p.text)
-        };
-        let btn = egui::Button::new(text)
-            .min_size(Vec2::new(44.0, 38.0))
-            .corner_radius(CornerRadius::same(19));
-        let btn = if active {
-            btn.fill(p.accent).stroke(Stroke::new(1.0, p.accent))
-        } else {
-            btn.fill(p.button).stroke(Stroke::new(
-                1.0,
-                Color32::from_rgba_unmultiplied(255, 255, 255, 26),
-            ))
-        };
-        ui.add(btn)
-    }
-
     fn player_bar(&mut self, ui: &mut egui::Ui, p: &Palette) {
         let frame = theme::glass_frame(p, 24, 12.0).outer_margin(12.0);
         egui::Panel::bottom("player")
@@ -332,15 +312,48 @@ impl MusicPlayerApp {
                     ui.vertical(|ui| {
                         ui.horizontal(|ui| {
                             ui.add_space(8.0);
-                            if Self::glass_button(ui, p, "\u{25C0}\u{25C0}", false).clicked() {
+                            let glass_stroke = Stroke::new(
+                                1.0,
+                                Color32::from_rgba_unmultiplied(255, 255, 255, 26),
+                            );
+                            let btn_size = Vec2::new(44.0, 38.0);
+                            if crate::icons::button(
+                                ui,
+                                crate::icons::Icon::Previous,
+                                btn_size,
+                                p.button,
+                                glass_stroke,
+                                p.text,
+                                19.0,
+                            )
+                            .clicked()
+                            {
                                 self.play_prev();
                             }
+
                             let playing = !self.audio.is_paused();
-                            let label = if self.audio.is_paused() { "\u{25B6}" } else { "\u{2016}" };
-                            if Self::glass_button(ui, p, label, playing).clicked() {
+                            let (icon, fill, stroke, icon_color) = if playing {
+                                (crate::icons::Icon::Pause, p.accent, Stroke::new(1.0, p.accent), p.accent_text)
+                            } else {
+                                (crate::icons::Icon::Play, p.button, glass_stroke, p.text)
+                            };
+                            if crate::icons::button(ui, icon, btn_size, fill, stroke, icon_color, 19.0)
+                                .clicked()
+                            {
                                 self.audio.toggle_pause();
                             }
-                            if Self::glass_button(ui, p, "\u{25B6}\u{25B6}", false).clicked() {
+
+                            if crate::icons::button(
+                                ui,
+                                crate::icons::Icon::Next,
+                                btn_size,
+                                p.button,
+                                glass_stroke,
+                                p.text,
+                                19.0,
+                            )
+                            .clicked()
+                            {
                                 self.play_next();
                             }
                         });
@@ -412,7 +425,16 @@ impl MusicPlayerApp {
             let w = (ui.available_width() - 110.0).max(200.0);
             theme::glass_pill(p, 18, 6.0).show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("\u{2315}").size(15.0).color(p.text_dim));
+                    // search icon
+                    let (icon_rect, _) =
+                        ui.allocate_exact_size(Vec2::new(18.0, 18.0), egui::Sense::hover());
+                    crate::icons::paint(
+                        ui.painter(),
+                        crate::icons::Icon::Search,
+                        icon_rect.center(),
+                        15.0,
+                        p.text_dim,
+                    );
                     let edit = egui::TextEdit::singleline(&mut self.search)
                         .hint_text("Search title, artist, album")
                         .desired_width(w)
@@ -501,11 +523,19 @@ impl MusicPlayerApp {
                         .allocate_ui(Vec2::new(ui.available_width(), 30.0), |ui| {
                             row.show(ui, |ui| {
                                 ui.horizontal(|ui| {
-                                    let icon = if is_current { "\u{25B6}" } else { "\u{266A}" };
-                                    ui.label(
-                                        RichText::new(icon)
-                                            .size(12.0)
-                                            .color(if is_current { p.accent } else { p.text_dim }),
+                                    let (icon_rect, _) =
+                                        ui.allocate_exact_size(Vec2::new(16.0, 16.0), egui::Sense::hover());
+                                    let icon = if is_current {
+                                        crate::icons::Icon::Play
+                                    } else {
+                                        crate::icons::Icon::Note
+                                    };
+                                    crate::icons::paint(
+                                        ui.painter(),
+                                        icon,
+                                        icon_rect.center(),
+                                        11.0,
+                                        if is_current { p.accent } else { p.text_dim },
                                     );
                                     let title_rich = if is_current {
                                         RichText::new(title).size(14.0).strong().color(p.accent)
@@ -677,7 +707,7 @@ impl MusicPlayerApp {
     }
 }
 
-impl MusicPlayerApp {
+impl MangoApp {
     /// A round swatch for one named accent; returns true when clicked.
     fn accent_swatch(
         &self,

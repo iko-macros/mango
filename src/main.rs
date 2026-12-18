@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod icons;
 mod library;
 mod player;
 mod settings;
@@ -20,6 +21,6 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "Mango",
         options,
-        Box::new(|cc| Ok(Box::new(app::MusicPlayerApp::new(cc)))),
+        Box::new(|cc| Ok(Box::new(app::MangoApp::new(cc)))),
     )
 }
