@@ -342,7 +342,7 @@ pub fn glass_slider_labeled(
 
         // Handle with glow ring
         let hx = rect.left() + rect.width() * t;
-        let hx = hx.clamp(rect.left() + 8.0, rect.right() - 8.0);
+        let hx = hx.clamp(rect.left() + 12.0, rect.right() - 12.0);
         let handle_radius = 10.0;
         let handle_center = egui::pos2(hx, center_y);
         let glow = if response.hovered() || response.dragged() { 120u8 } else { 70u8 };

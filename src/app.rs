@@ -411,168 +411,205 @@ impl MangoApp {
     }
 
     fn player_bar(&mut self, ui: &mut egui::Ui, p: &Palette, _dt: f32) {
-        let frame = theme::glass_frame(p, 24, 12.0).outer_margin(12.0);
+        // Panel's exact_size includes the outer margin and frame padding.
+        // 132 total - 24 outer margin - 20 inner margin = 88px of content.
+        let frame = theme::glass_frame(p, 24, 10.0).outer_margin(12.0);
         egui::Panel::bottom("player")
             .resizable(false)
-            .exact_size(104.0)
+            .exact_size(132.0)
             .frame(frame)
             .show(ui, |ui| {
                 theme::paint_panel_highlight(ui.painter(), ui.max_rect(), 24, p);
-                ui.add_space(4.0);
+                if std::env::var("MANGO_DEBUG").is_ok() {
+                    eprintln!("player_bar ui.max_rect = {:?}", ui.max_rect());
+                }
+
+                let full_w = ui.available_width();
+                let left_w = 264.0;
+                let right_w = 180.0;
+                let mid_w = (full_w - left_w - right_w).max(160.0);
+
                 ui.horizontal(|ui| {
-                    // Now playing: cover art + title/artist
-                    ui.horizontal(|ui| {
-                        let (cover_rect, _) =
-                            ui.allocate_exact_size(Vec2::new(56.0, 56.0), egui::Sense::hover());
-                        if let Some(track) = self.current_track() {
-                            let path = track.path.clone();
-                            let cover_bytes = track.cover.clone();
-                            let tex = self
-                                .covers
-                                .get(ui.ctx(), &path, cover_bytes.as_deref());
-                            crate::cover::paint_square(
-                                ui.painter(),
-                                cover_rect,
-                                tex.as_ref(),
-                                p,
-                                10,
-                            );
-                        } else {
-                            crate::cover::paint_square(ui.painter(), cover_rect, None, p, 10);
-                        }
-                        ui.add_space(6.0);
-                        ui.allocate_ui(Vec2::new(160.0, 56.0), |ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(0.0, 0.0);
+
+                    // ---- Left: cover + title/artist ----
+                    ui.allocate_ui(Vec2::new(left_w, 88.0), |ui| {
+                        ui.horizontal_top(|ui| {
+                            let (cover_rect, _) =
+                                ui.allocate_exact_size(Vec2::new(64.0, 64.0), egui::Sense::hover());
                             if let Some(track) = self.current_track() {
-                                let title = track.title.clone();
-                                let artist = track.artist.clone();
-                                ui.add(
-                                    egui::Label::new(
-                                        RichText::new(title).size(15.0).strong().color(p.text),
-                                    )
-                                    .truncate(),
-                                );
-                                ui.add(
-                                    egui::Label::new(
-                                        RichText::new(artist).size(13.0).color(p.text_dim),
-                                    )
-                                    .truncate(),
+                                let path = track.path.clone();
+                                let cover_bytes = track.cover.clone();
+                                let tex = self.covers.get(ui.ctx(), &path, cover_bytes.as_deref());
+                                crate::cover::paint_square(
+                                    ui.painter(),
+                                    cover_rect,
+                                    tex.as_ref(),
+                                    p,
+                                    10,
                                 );
                             } else {
-                                ui.add(
-                                    egui::Label::new(
-                                        RichText::new("Nothing playing")
-                                            .size(13.0)
-                                            .color(p.text_dim),
-                                    )
-                                    .truncate(),
-                                );
+                                crate::cover::paint_square(ui.painter(), cover_rect, None, p, 10);
                             }
+                            ui.add_space(10.0);
+                            ui.vertical(|ui| {
+                                ui.add_space(8.0);
+                                if let Some(track) = self.current_track() {
+                                    let title = track.title.clone();
+                                    let artist = track.artist.clone();
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(title)
+                                                .size(15.0)
+                                                .strong()
+                                                .color(p.text),
+                                        )
+                                        .truncate(),
+                                    );
+                                    ui.add_space(3.0);
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(artist).size(13.0).color(p.text_dim),
+                                        )
+                                        .truncate(),
+                                    );
+                                } else {
+                                    ui.add_space(4.0);
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new("Nothing playing")
+                                                .size(13.0)
+                                                .color(p.text_dim),
+                                        )
+                                        .truncate(),
+                                    );
+                                }
+                            });
                         });
                     });
 
-                    ui.add_space(12.0);
+                    // ---- Middle: transport buttons + seek row ----
+                    ui.allocate_ui(Vec2::new(mid_w, 88.0), |ui| {
+                        ui.vertical_centered(|ui| {
+                            ui.add_space(2.0);
+                            ui.horizontal(|ui| {
+                                // center the three buttons inside the middle column
+                                let btns_w = 44.0 * 3.0 + 8.0 * 2.0;
+                                ui.add_space(((ui.available_width() - btns_w) / 2.0).max(0.0));
+                                let glass_stroke = Stroke::new(
+                                    1.0,
+                                    Color32::from_rgba_unmultiplied(255, 255, 255, 26),
+                                );
+                                let btn_size = Vec2::new(44.0, 34.0);
 
-                    // Controls and seek bar
-                    ui.vertical(|ui| {
-                        ui.horizontal(|ui| {
-                            ui.add_space(8.0);
-                            let glass_stroke = Stroke::new(
-                                1.0,
-                                Color32::from_rgba_unmultiplied(255, 255, 255, 26),
-                            );
-                            let btn_size = Vec2::new(44.0, 38.0);
-                            if crate::icons::button(
-                                ui,
-                                crate::icons::Icon::Previous,
-                                btn_size,
-                                p.button,
-                                glass_stroke,
-                                p.text,
-                                19.0,
-                            )
-                            .clicked()
-                            {
-                                self.click_sound(1.0);
-                                self.play_prev();
-                            }
-
-                            let playing = !self.audio.is_paused();
-                            let (icon, fill, stroke, icon_color) = if playing {
-                                (crate::icons::Icon::Pause, p.accent, Stroke::new(1.0, p.accent), p.accent_text)
-                            } else {
-                                (crate::icons::Icon::Play, p.button, glass_stroke, p.text)
-                            };
-                            if crate::icons::button(ui, icon, btn_size, fill, stroke, icon_color, 19.0)
+                                if crate::icons::button(
+                                    ui,
+                                    crate::icons::Icon::Previous,
+                                    btn_size,
+                                    p.button,
+                                    glass_stroke,
+                                    p.text,
+                                    17.0,
+                                )
                                 .clicked()
-                            {
-                                self.click_sound(1.25);
-                                self.audio.toggle_pause();
-                            }
+                                {
+                                    self.click_sound(1.0);
+                                    self.play_prev();
+                                }
+                                ui.add_space(8.0);
+                                let playing = !self.audio.is_paused();
+                                let (icon, fill, stroke, icon_color) = if playing {
+                                    (
+                                        crate::icons::Icon::Pause,
+                                        p.accent,
+                                        Stroke::new(1.0, p.accent),
+                                        p.accent_text,
+                                    )
+                                } else {
+                                    (crate::icons::Icon::Play, p.button, glass_stroke, p.text)
+                                };
+                                if crate::icons::button(
+                                    ui, icon, btn_size, fill, stroke, icon_color, 17.0,
+                                )
+                                .clicked()
+                                {
+                                    self.click_sound(1.25);
+                                    self.audio.toggle_pause();
+                                }
+                                ui.add_space(8.0);
+                                if crate::icons::button(
+                                    ui,
+                                    crate::icons::Icon::Next,
+                                    btn_size,
+                                    p.button,
+                                    glass_stroke,
+                                    p.text,
+                                    17.0,
+                                )
+                                .clicked()
+                                {
+                                    self.click_sound(1.0);
+                                    self.play_next();
+                                }
+                            });
 
-                            if crate::icons::button(
-                                ui,
-                                crate::icons::Icon::Next,
-                                btn_size,
-                                p.button,
-                                glass_stroke,
-                                p.text,
-                                19.0,
-                            )
-                            .clicked()
-                            {
-                                self.click_sound(1.0);
-                                self.play_next();
-                            }
+                            ui.add_space(2.0);
+
+                            let total = self
+                                .current_track()
+                                .map(|t| t.duration.as_secs_f32())
+                                .unwrap_or(0.0);
+                            let pos = self.audio.position().as_secs_f32();
+                            let mut target = pos.clamp(0.0, total.max(0.0));
+
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing = Vec2::new(4.0, 0.0);
+                                ui.label(
+                                    RichText::new(fmt_dur(pos))
+                                        .monospace()
+                                        .size(12.0)
+                                        .color(p.text_dim),
+                                );
+                                ui.add_space(4.0);
+                                let target_w = (ui.available_width() - 62.0).max(80.0);
+                                let slider = theme::glass_slider_labeled(
+                                    ui,
+                                    &mut target,
+                                    0.0..=total.max(0.1),
+                                    target_w,
+                                    p,
+                                    |v| fmt_dur(v),
+                                );
+                                if slider.changed() {
+                                    self.audio.seek(Duration::from_secs_f32(target));
+                                }
+                                ui.add_space(4.0);
+                                ui.label(
+                                    RichText::new(fmt_dur(total))
+                                        .monospace()
+                                        .size(12.0)
+                                        .color(p.text_dim),
+                                );
+                            });
                         });
+                    });
 
-                        let total = self
-                            .current_track()
-                            .map(|t| t.duration.as_secs_f32())
-                            .unwrap_or(0.0);
-                        let pos = self.audio.position().as_secs_f32();
-                        let mut target = pos.clamp(0.0, total.max(0.0));
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(fmt_dur(pos))
-                                    .monospace()
-                                    .size(12.0)
-                                    .color(p.text_dim),
-                            );
-                            let width = (ui.available_width() - 90.0).max(120.0);
-                            let slider = theme::glass_slider_labeled(
+                    // ---- Right: volume ----
+                    ui.allocate_ui(Vec2::new(right_w, 88.0), |ui| {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let slider = theme::glass_slider(
                                 ui,
-                                &mut target,
-                                0.0..=total.max(0.1),
-                                width,
+                                &mut self.settings.volume,
+                                0.0..=1.0,
+                                110.0,
                                 p,
-                                |v| fmt_dur(v),
                             );
                             if slider.changed() {
-                                self.audio.seek(Duration::from_secs_f32(target));
+                                self.audio.set_volume(self.settings.volume);
                             }
-                            ui.label(
-                                RichText::new(fmt_dur(total))
-                                    .monospace()
-                                    .size(12.0)
-                                    .color(p.text_dim),
-                            );
+                            ui.add_space(8.0);
+                            ui.label(RichText::new("VOL").size(11.0).color(p.text_dim));
                         });
-                    });
-
-                    // Volume
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let width = 100.0;
-                        let slider = theme::glass_slider(
-                            ui,
-                            &mut self.settings.volume,
-                            0.0..=1.0,
-                            width,
-                            p,
-                        );
-                        if slider.changed() {
-                            self.audio.set_volume(self.settings.volume);
-                        }
-                        ui.label(RichText::new("VOL").size(11.0).color(p.text_dim));
                     });
                 });
             });
