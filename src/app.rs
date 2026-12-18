@@ -216,11 +216,23 @@ impl eframe::App for MangoApp {
         self.player_bar(ui, &p, dt);
         self.central(ui, &p, dt);
 
-        ctx.request_repaint_after(Duration::from_millis(16));
+        // Only ask for a timed repaint while a track is actually playing, so the
+        // seek bar / elapsed time stay fresh. When idle, egui sleeps until the
+        // next real input event — no 60 fps spin.
+        if self.is_playing() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
     }
 }
 
 impl MangoApp {
+    /// This is used so the app only schedules timer-driven repaints while a
+    /// track is actually playing. It drives `ctx.request_repaint_after` in
+    /// `App::ui`.
+    fn is_playing(&self) -> bool {
+        self.audio.current.is_some() && !self.audio.is_paused() && !self.audio.finished()
+    }
+
     /// Play the UI click sound if enabled. `pitch` 1.0 for normal buttons,
     /// ~1.3 for primary/toggled actions.
     fn click_sound(&mut self, pitch: f32) {
