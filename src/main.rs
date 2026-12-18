@@ -3,6 +3,7 @@
 mod app;
 mod icons;
 mod library;
+mod motion;
 mod player;
 mod settings;
 mod theme;

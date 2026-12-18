@@ -31,10 +31,24 @@ pub struct Settings {
     /// Accent color as `#rrggbb`.
     #[serde(default = "default_accent")]
     pub accent: String,
+    /// Play a subtle click sound on UI interactions.
+    #[serde(default = "default_true")]
+    pub click_sounds: bool,
+    /// Loudness of the click sound (0..=1).
+    #[serde(default = "default_sfx_volume")]
+    pub sfx_volume: f32,
 }
 
 fn default_accent() -> String {
     ACCENTS[0].1.to_string()
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_sfx_volume() -> f32 {
+    0.35
 }
 
 impl Default for Settings {
@@ -44,6 +58,8 @@ impl Default for Settings {
             volume: 0.8,
             theme: Theme::Dark,
             accent: default_accent(),
+            click_sounds: true,
+            sfx_volume: default_sfx_volume(),
         }
     }
 }

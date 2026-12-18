@@ -118,7 +118,8 @@ pub fn paint(painter: &egui::Painter, icon: Icon, center: Pos2, size: f32, color
 }
 
 /// A pill/circle button that draws `icon` centered instead of text.
-/// Uses the same glass styling as the rest of the UI.
+/// Uses the same glass styling as the rest of the UI, with smooth hover and
+/// press transitions (scale + brightness).
 pub fn button(
     ui: &mut egui::Ui,
     icon: Icon,
@@ -129,19 +130,42 @@ pub fn button(
     corner_radius: f32,
 ) -> Response {
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    let painter = ui.painter();
-    // subtle hover/active lift, same as the default button visuals
-    let fill = if response.hovered() {
-        fill.gamma_multiply(1.15)
+    let ctx = ui.ctx().clone();
+    let id = response.id.with("hover_anim");
+    let target = if response.is_pointer_button_down_on() {
+        2.0
+    } else if response.hovered() {
+        1.0
     } else {
-        fill
+        0.0
     };
-    painter.rect(rect, corner_radius, fill, stroke, egui::StrokeKind::Inside);
+    let hover = crate::motion::anim(&ctx, id, target, 1.0 / 60.0, 14.0);
+
+    // subtle scale-up while hovered/pressed
+    let scale = 1.0 + hover * 0.05;
+    let draw_rect = Rect::from_center_size(rect.center(), rect.size() * scale);
+    let painter = ui.painter();
+    let draw_fill = fill.gamma_multiply(1.0 + hover * 0.14);
+    let draw_stroke = if stroke == Stroke::NONE {
+        Stroke::NONE
+    } else {
+        Stroke::new(
+            stroke.width,
+            stroke.color.gamma_multiply(1.0 + hover * 0.35),
+        )
+    };
+    painter.rect(
+        draw_rect,
+        corner_radius * scale,
+        draw_fill,
+        draw_stroke,
+        egui::StrokeKind::Inside,
+    );
     paint(
         painter,
         icon,
-        rect.center(),
-        size.y * 0.52,
+        draw_rect.center(),
+        size.y * 0.52 * (1.0 + hover * 0.06),
         icon_color,
     );
     response

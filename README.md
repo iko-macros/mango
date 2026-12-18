@@ -29,8 +29,8 @@ It downloads the latest release, installs Mango to `%LOCALAPPDATA%\Mango`, adds 
 - **Local library** — scans a folder recursively and reads tags/duration.
 - **Playback** — play/pause, previous/next, seek, and volume.
 - **Search** across title, artist, and album.
-- **Settings** — music folder, volume, dark/light theme, and accent color; all persisted under `%APPDATA%\Mango`.
-- Frosted-glass UI: translucent panels, blurred ambient backdrop, pill controls, and a customizable accent.
+- **Settings** — music folder, volume, dark/light theme, accent color, and click sound; all persisted under `%APPDATA%\Mango`.
+- Frosted-glass UI: translucent panels, blurred ambient backdrop, pill controls, a customizable accent, animated hover/press transitions, and a subtle UI click sound.
 
 ## Build from source
 

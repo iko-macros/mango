@@ -7,6 +7,7 @@ use eframe::egui::{
 };
 
 use crate::library::{self, Track};
+use crate::motion;
 use crate::player::Audio;
 use crate::settings::{Settings, Theme};
 use crate::theme::{self, Palette};
@@ -30,6 +31,10 @@ pub struct MangoApp {
     scanning: bool,
     scan_rx: Option<mpsc::Receiver<Vec<Track>>>,
     status: String,
+    /// Time of the previous frame, for delta-time based animations.
+    last_frame: Option<std::time::Instant>,
+    /// Seconds since the last click sound, used to avoid overlapping blips.
+    last_click: Option<std::time::Instant>,
 }
 
 impl MangoApp {
@@ -62,9 +67,12 @@ impl MangoApp {
             scanning: false,
             scan_rx: None,
             status: String::from("Choose a music folder in Settings"),
+            last_frame: None,
+            last_click: None,
         };
 
         app.audio.set_volume(app.settings.volume);
+        app.audio.set_sfx_volume(app.settings.sfx_volume);
         if app.settings.music_folder.is_some() {
             app.start_scan();
         }
@@ -188,6 +196,14 @@ impl eframe::App for MangoApp {
         let ctx = ui.ctx().clone();
         let p = Palette::for_theme(self.settings.theme, &self.settings.accent);
 
+        // Delta time for animations; clamp so a paused/hidden window doesn't jump.
+        let now = std::time::Instant::now();
+        let dt = match self.last_frame {
+            Some(prev) => (now - prev).as_secs_f32().clamp(0.0, 0.1),
+            None => 1.0 / 60.0,
+        };
+        self.last_frame = Some(now);
+
         self.poll_scan();
         if self.audio.finished() {
             self.play_next();
@@ -196,16 +212,93 @@ impl eframe::App for MangoApp {
         let screen = ctx.content_rect();
         theme::paint_backdrop(&p, screen, ui);
 
-        self.sidebar(ui, &p);
-        self.player_bar(ui, &p);
-        self.central(ui, &p);
+        self.sidebar(ui, &p, dt);
+        self.player_bar(ui, &p, dt);
+        self.central(ui, &p, dt);
 
-        ctx.request_repaint_after(Duration::from_millis(100));
+        ctx.request_repaint_after(Duration::from_millis(16));
     }
 }
 
 impl MangoApp {
-    fn sidebar(&mut self, ui: &mut egui::Ui, p: &Palette) {
+    /// Play the UI click sound if enabled. `pitch` 1.0 for normal buttons,
+    /// ~1.3 for primary/toggled actions.
+    fn click_sound(&mut self, pitch: f32) {
+        if !self.settings.click_sounds {
+            return;
+        }
+        // throttle: at most one click per 30 ms
+        let now = std::time::Instant::now();
+        if let Some(prev) = self.last_click {
+            if (now - prev) < Duration::from_millis(30) {
+                return;
+            }
+        }
+        self.last_click = Some(now);
+        self.audio.click(pitch);
+    }
+
+    /// A glass-styled text button with animated hover/press transitions.
+    fn glass_button(
+        ui: &mut egui::Ui,
+        p: &Palette,
+        dt: f32,
+        label: &str,
+        size: Vec2,
+        active: bool,
+        radius: u8,
+        font_size: f32,
+        strong: bool,
+    ) -> egui::Response {
+        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+        let ctx = ui.ctx().clone();
+        let target = if response.is_pointer_button_down_on() {
+            2.0
+        } else if response.hovered() {
+            1.0
+        } else {
+            0.0
+        };
+        let hover = motion::anim(&ctx, response.id.with("hover_anim"), target, dt, 14.0);
+
+        let scale = 1.0 + hover * 0.035;
+        let draw_rect = egui::Rect::from_center_size(rect.center(), rect.size() * scale);
+
+        let base_fill = if active { p.accent } else { p.button };
+        let mut fill = base_fill.gamma_multiply(1.0 + hover * 0.10);
+        if active && hover > 0.0 {
+            fill = p.accent.gamma_multiply(1.0 + hover * 0.08);
+        }
+        let base_stroke = if active {
+            Stroke::new(1.0, p.accent)
+        } else {
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 26))
+        };
+        let stroke = Stroke::new(
+            base_stroke.width,
+            base_stroke.color.gamma_multiply(1.0 + hover * 0.4),
+        );
+
+        let painter = ui.painter();
+        painter.rect(draw_rect, radius, fill, stroke, egui::StrokeKind::Inside);
+
+        let text_color = if active { p.accent_text } else { p.text };
+        let text_color = text_color.gamma_multiply(0.85 + hover * 0.15);
+        let mut rich = RichText::new(label).size(font_size).color(text_color);
+        if strong {
+            rich = rich.strong();
+        }
+        painter.text(
+            draw_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            rich.text(),
+            egui::FontId::proportional(font_size),
+            text_color,
+        );
+        response
+    }
+
+    fn sidebar(&mut self, ui: &mut egui::Ui, p: &Palette, dt: f32) {
         let frame = theme::glass_frame(p, 24, 16.0).outer_margin(12.0);
         egui::Panel::left("sidebar")
             .resizable(false)
@@ -230,21 +323,24 @@ impl MangoApp {
 
                 for (page, label) in [(Page::Library, "Library"), (Page::Settings, "Settings")] {
                     let active = page == self.page;
-                    let text = if active {
-                        RichText::new(label).size(15.0).color(p.accent_text).strong()
-                    } else {
-                        RichText::new(label).size(15.0).color(p.text)
-                    };
-                    let btn = egui::Button::new(text)
-                        .min_size(Vec2::new(ui.available_width(), 36.0))
-                        .corner_radius(CornerRadius::same(18));
-                    let btn = if active {
-                        btn.fill(p.accent).stroke(Stroke::new(1.0, p.accent))
-                    } else {
-                        btn.fill(p.button).stroke(Stroke::NONE)
-                    };
-                    if ui.add(btn).clicked() {
-                        self.page = page;
+                    let width = ui.available_width();
+                    if Self::glass_button(
+                        ui,
+                        p,
+                        dt,
+                        label,
+                        Vec2::new(width, 36.0),
+                        active,
+                        18,
+                        15.0,
+                        active,
+                    )
+                    .clicked()
+                    {
+                        if self.page != page {
+                            self.page = page;
+                            self.click_sound(1.3);
+                        }
                     }
                 }
 
@@ -268,7 +364,7 @@ impl MangoApp {
             });
     }
 
-    fn player_bar(&mut self, ui: &mut egui::Ui, p: &Palette) {
+    fn player_bar(&mut self, ui: &mut egui::Ui, p: &Palette, _dt: f32) {
         let frame = theme::glass_frame(p, 24, 12.0).outer_margin(12.0);
         egui::Panel::bottom("player")
             .resizable(false)
@@ -328,6 +424,7 @@ impl MangoApp {
                             )
                             .clicked()
                             {
+                                self.click_sound(1.0);
                                 self.play_prev();
                             }
 
@@ -340,6 +437,7 @@ impl MangoApp {
                             if crate::icons::button(ui, icon, btn_size, fill, stroke, icon_color, 19.0)
                                 .clicked()
                             {
+                                self.click_sound(1.25);
                                 self.audio.toggle_pause();
                             }
 
@@ -354,6 +452,7 @@ impl MangoApp {
                             )
                             .clicked()
                             {
+                                self.click_sound(1.0);
                                 self.play_next();
                             }
                         });
@@ -410,15 +509,31 @@ impl MangoApp {
             });
     }
 
-    fn central(&mut self, ui: &mut egui::Ui, p: &Palette) {
+    fn central(&mut self, ui: &mut egui::Ui, p: &Palette, dt: f32) {
         let frame = theme::glass_frame(p, 24, 18.0).outer_margin(12.0);
-        egui::CentralPanel::default().frame(frame).show(ui, |ui| match self.page {
-            Page::Library => self.library_page(ui, p),
-            Page::Settings => self.settings_page(ui, p),
+        // Fade the page content in when switching between Library and Settings.
+        let page_key = match self.page {
+            Page::Library => 0u64,
+            Page::Settings => 1u64,
+        };
+        let now = ui.ctx().input(|i| i.time);
+        let fade = motion::page_fade(&ui.ctx().clone(), page_key, now, 0.22);
+        // Slight vertical slide in from below for a sense of motion.
+        let slide = (1.0 - fade) * 10.0;
+
+        egui::CentralPanel::default().frame(frame).show(ui, |ui| {
+            ui.scope(|ui| {
+                ui.set_opacity(fade);
+                ui.add_space(slide);
+                match self.page {
+                    Page::Library => self.library_page(ui, p, dt),
+                    Page::Settings => self.settings_page(ui, p, dt),
+                }
+            });
         });
     }
 
-    fn library_page(&mut self, ui: &mut egui::Ui, p: &Palette) {
+    fn library_page(&mut self, ui: &mut egui::Ui, p: &Palette, dt: f32) {
         ui.add_space(2.0);
         ui.horizontal(|ui| {
             // Pill search field with magnifier glyph.
@@ -442,12 +557,20 @@ impl MangoApp {
                     ui.add(edit);
                 });
             });
-            let rescan = egui::Button::new(RichText::new("Rescan").size(14.0).color(p.text))
-                .corner_radius(CornerRadius::same(18))
-                .fill(p.button)
-                .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 26)))
-                .min_size(Vec2::new(90.0, 32.0));
-            if ui.add(rescan).clicked() {
+            if Self::glass_button(
+                ui,
+                p,
+                dt,
+                "Rescan",
+                Vec2::new(90.0, 32.0),
+                false,
+                18,
+                14.0,
+                false,
+            )
+            .clicked()
+            {
+                self.click_sound(1.0);
                 self.start_scan();
             }
             if self.scanning {
@@ -465,14 +588,20 @@ impl MangoApp {
                 ui.add_space(6.0);
                 ui.label(RichText::new("Add a music folder to get started.").color(p.text_dim));
                 ui.add_space(14.0);
-                let btn = egui::Button::new(
-                    RichText::new("Open Settings").size(15.0).color(p.accent_text).strong(),
+                if Self::glass_button(
+                    ui,
+                    p,
+                    dt,
+                    "Open Settings",
+                    Vec2::new(160.0, 38.0),
+                    true,
+                    18,
+                    15.0,
+                    true,
                 )
-                .corner_radius(CornerRadius::same(18))
-                .fill(p.accent)
-                .stroke(Stroke::new(1.0, p.accent))
-                .min_size(Vec2::new(150.0, 38.0));
-                if ui.add(btn).clicked() {
+                .clicked()
+                {
+                    self.click_sound(1.3);
                     self.page = Page::Settings;
                 }
             });
@@ -487,6 +616,14 @@ impl MangoApp {
                 for (pos, &index) in visible.iter().enumerate() {
                     let is_current = self.queue.get(self.queue_pos) == Some(&index);
                     let is_selected = self.selected == Some(pos);
+                    let row_target = if is_current || is_selected { 1.0 } else { 0.0 };
+                    let row_anim = motion::anim(
+                        ui.ctx(),
+                        egui::Id::unique(("row_anim", index)),
+                        row_target,
+                        dt,
+                        16.0,
+                    );
 
                     let (title, meta, dur) = {
                         let t = &self.library[index];
@@ -498,18 +635,19 @@ impl MangoApp {
                     };
 
                     let row_bg = if is_current {
-                        {
-                            let a = p.accent;
-                            Color32::from_rgba_unmultiplied(a.r(), a.g(), a.b(), 40)
-                        }
+                        let a = p.accent;
+                        Color32::from_rgba_unmultiplied(a.r(), a.g(), a.b(), (row_anim * 40.0) as u8)
                     } else if is_selected {
-                        Color32::from_rgba_unmultiplied(255, 255, 255, 28)
+                        Color32::from_rgba_unmultiplied(255, 255, 255, (row_anim * 28.0) as u8)
                     } else {
                         Color32::TRANSPARENT
                     };
                     let stroke = if is_current {
                         let a = p.accent;
-                        Stroke::new(1.0, Color32::from_rgba_unmultiplied(a.r(), a.g(), a.b(), 120))
+                        Stroke::new(
+                            1.0,
+                            Color32::from_rgba_unmultiplied(a.r(), a.g(), a.b(), (row_anim * 120.0) as u8),
+                        )
                     } else {
                         Stroke::NONE
                     };
@@ -574,7 +712,7 @@ impl MangoApp {
             });
     }
 
-    fn settings_page(&mut self, ui: &mut egui::Ui, p: &Palette) {
+    fn settings_page(&mut self, ui: &mut egui::Ui, p: &Palette, dt: f32) {
         ui.add_space(2.0);
         ui.heading(RichText::new("Settings").size(26.0).color(p.text));
         ui.add_space(12.0);
@@ -589,11 +727,20 @@ impl MangoApp {
                     .hint_text("Choose a folder\u{2026}")
                     .desired_width(300.0);
                 let response = ui.add(edit);
-                let browse = egui::Button::new(RichText::new("Browse\u{2026}").color(p.text))
-                    .corner_radius(CornerRadius::same(16))
-                    .fill(p.button)
-                    .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 26)));
-                if ui.add(browse).clicked() {
+                if Self::glass_button(
+                    ui,
+                    p,
+                    dt,
+                    "Browse\u{2026}",
+                    Vec2::new(110.0, 30.0),
+                    false,
+                    16,
+                    13.0,
+                    false,
+                )
+                .clicked()
+                {
+                    self.click_sound(1.0);
                     if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                         self.folder_input = dir.display().to_string();
                         self.apply_folder();
@@ -642,24 +789,21 @@ impl MangoApp {
             ui.horizontal(|ui| {
                 for (theme, label) in [(Theme::Dark, "Dark"), (Theme::Light, "Light")] {
                     let active = self.settings.theme == theme;
-                    let text = if active {
-                        RichText::new(label).size(14.0).color(p.accent_text).strong()
-                    } else {
-                        RichText::new(label).size(14.0).color(p.text)
-                    };
-                    let btn = egui::Button::new(text)
-                        .corner_radius(CornerRadius::same(16))
-                        .min_size(Vec2::new(90.0, 32.0))
-                        .fill(if active { p.accent } else { p.button })
-                        .stroke(Stroke::new(
-                            1.0,
-                            if active {
-                                p.accent
-                            } else {
-                                Color32::from_rgba_unmultiplied(255, 255, 255, 26)
-                            },
-                        ));
-                    if ui.add(btn).clicked() && !active {
+                    if Self::glass_button(
+                        ui,
+                        p,
+                        dt,
+                        label,
+                        Vec2::new(90.0, 32.0),
+                        active,
+                        16,
+                        14.0,
+                        active,
+                    )
+                    .clicked()
+                        && !active
+                    {
+                        self.click_sound(1.3);
                         self.settings.theme = theme;
                         self.settings.save();
                     }
@@ -674,7 +818,8 @@ impl MangoApp {
                 for (name, hex) in crate::settings::ACCENTS {
                     let color = theme::parse_hex(hex);
                     let selected = self.settings.accent.eq_ignore_ascii_case(hex);
-                    if self.accent_swatch(ui, p, name, color, selected) {
+                    if self.accent_swatch(ui, p, name, color, selected, dt) {
+                        self.click_sound(1.3);
                         self.settings.accent = hex.to_string();
                         self.settings.save();
                     }
@@ -687,16 +832,51 @@ impl MangoApp {
                     self.settings.accent = format!("#{:02x}{:02x}{:02x}", custom.r(), custom.g(), custom.b());
                     self.settings.save();
                 }
+                // Click sound setting
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    let mut on = self.settings.click_sounds;
+                    let resp = ui.checkbox(&mut on, RichText::new("Click sounds").size(13.0).color(p.text));
+                    if resp.changed() {
+                        self.settings.click_sounds = on;
+                        self.settings.save();
+                        if on {
+                            self.click_sound(1.0);
+                        }
+                    }
+                    if self.settings.click_sounds {
+                        let resp = theme::glass_slider(
+                            ui,
+                            &mut self.settings.sfx_volume,
+                            0.0..=1.0,
+                            110.0,
+                            p,
+                        );
+                        if resp.changed() {
+                            self.audio.set_sfx_volume(self.settings.sfx_volume);
+                            self.settings.save();
+                        }
+                    }
+                });
             });
         });
 
         ui.add_space(18.0);
         ui.horizontal(|ui| {
-            let rescan = egui::Button::new(RichText::new("Rescan library").color(p.text))
-                .corner_radius(CornerRadius::same(16))
-                .fill(p.button)
-                .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 26)));
-            if ui.add(rescan).clicked() {
+            if Self::glass_button(
+                ui,
+                p,
+                dt,
+                "Rescan library",
+                Vec2::new(130.0, 32.0),
+                false,
+                16,
+                14.0,
+                false,
+            )
+            .clicked()
+            {
+                self.click_sound(1.0);
                 self.start_scan();
             }
             if self.scanning {
@@ -716,18 +896,33 @@ impl MangoApp {
         name: &str,
         color: Color32,
         selected: bool,
+        dt: f32,
     ) -> bool {
         let size = Vec2::new(34.0, 34.0);
         let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+        let ctx = ui.ctx().clone();
+        let target = if selected {
+            1.0
+        } else if response.hovered() {
+            0.5
+        } else {
+            0.0
+        };
+        let anim = motion::anim(&ctx, response.id.with("hover_anim"), target, dt, 14.0);
         let center = rect.center();
         let painter = ui.painter();
-        let radius = 14.0;
+        // grow slightly on hover, a bit more when selected
+        let radius = 14.0 + anim * 1.6;
         painter.circle_filled(center, radius, color);
         if selected {
             painter.circle_stroke(center, radius + 2.5, Stroke::new(2.0, p.text));
             painter.circle_stroke(center, radius + 5.0, Stroke::new(1.0, color));
         } else if response.hovered() {
-            painter.circle_stroke(center, radius + 2.0, Stroke::new(1.0, p.text_dim));
+            painter.circle_stroke(
+                center,
+                radius + 2.0,
+                Stroke::new(1.0, p.text_dim.gamma_multiply(0.5 + anim)),
+            );
         }
         response.clone().on_hover_text(name).clicked()
     }
