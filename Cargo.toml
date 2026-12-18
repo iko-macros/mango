@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 eframe = { version = "0.38.1", default-features = false, features = ["glow", "default_fonts", "clipboard"] }
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "bmp", "gif"] }
 lofty = "0.26.0"
 rfd = "0.18.0"
 rodio = { version = "0.23.0", default-features = false, features = [

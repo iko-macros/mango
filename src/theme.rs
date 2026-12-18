@@ -60,7 +60,7 @@ impl Palette {
         Self {
             bg: Color32::from_rgb(0x0a, 0x0b, 0x0e),
             // Frosted glass: translucent so the blurred backdrop tints the panels.
-            panel: Color32::from_rgba_unmultiplied(30, 32, 38, 170),
+            panel: Color32::from_rgba_unmultiplied(28, 30, 36, 132),
             panel_stroke: Color32::from_rgb(0x36, 0x38, 0x40),
             badge: Color32::from_rgba_unmultiplied(255, 255, 255, 14),
             text: Color32::from_rgb(0xf4, 0xf5, 0xf6),
@@ -78,7 +78,7 @@ impl Palette {
     pub fn light(accent: Color32) -> Self {
         Self {
             bg: Color32::from_rgb(0xdf, 0xe3, 0xe8),
-            panel: Color32::from_rgba_unmultiplied(255, 255, 255, 185),
+            panel: Color32::from_rgba_unmultiplied(255, 255, 255, 150),
             panel_stroke: Color32::from_rgb(0xd2, 0xd6, 0xdd),
             badge: Color32::from_rgba_unmultiplied(255, 255, 255, 150),
             text: Color32::from_rgb(0x1a, 0x1c, 0x20),
@@ -189,16 +189,16 @@ pub fn apply(ctx: &egui::Context, theme: Theme, accent_hex: &str) {
 /// Translucent rounded glass panel with a thin, soft border.
 pub fn glass_frame(p: &Palette, radius: u8, margin: f32) -> egui::Frame {
     let stroke = if p.is_dark {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 26)
+        Color32::from_rgba_unmultiplied(255, 255, 255, 30)
     } else {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 200)
+        Color32::from_rgba_unmultiplied(255, 255, 255, 210)
     };
     let shadow = if p.is_dark {
         Shadow {
             offset: [0, 10],
             blur: 28,
             spread: 0,
-            color: Color32::from_black_alpha(80),
+            color: Color32::from_black_alpha(90),
         }
     } else {
         Shadow {
@@ -216,6 +216,25 @@ pub fn glass_frame(p: &Palette, radius: u8, margin: f32) -> egui::Frame {
         .shadow(shadow)
 }
 
+/// Paint a soft top-edge inner highlight on an already-painted glass panel.
+/// `rect` is the panel's painted rect; draw the contents after this call.
+pub fn paint_panel_highlight(painter: &egui::Painter, rect: egui::Rect, radius: u8, p: &Palette) {
+    let r = radius as f32;
+    let top = egui::Rect::from_min_max(
+        egui::pos2(rect.left() + r, rect.top() + 1.0),
+        egui::pos2(rect.right() - r, rect.top() + 2.0),
+    );
+    let highlight = if p.is_dark {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 40)
+    } else {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 245)
+    };
+    painter.line_segment(
+        [top.left_center(), top.right_center()],
+        Stroke::new(1.0, highlight),
+    );
+}
+
 /// A smaller glass pill (badge / chip / icon container).
 pub fn glass_pill(p: &Palette, radius: u8, margin: f32) -> egui::Frame {
     let stroke = if p.is_dark {
@@ -230,7 +249,8 @@ pub fn glass_pill(p: &Palette, radius: u8, margin: f32) -> egui::Frame {
         .inner_margin(margin)
 }
 
-/// Custom slider: pill track, lime filled part, round handle.
+/// Custom slider: pill track, lime filled part, round handle with glow ring and
+/// a hover preview bubble. `label` formats the timestamp shown in the bubble.
 pub fn glass_slider(
     ui: &mut egui::Ui,
     value: &mut f32,
@@ -238,8 +258,20 @@ pub fn glass_slider(
     width: f32,
     p: &Palette,
 ) -> egui::Response {
+    glass_slider_labeled(ui, value, range, width, p, |v| format!("{:.0}s", v))
+}
+
+/// Slider variant with a custom timestamp formatter for the hover bubble.
+pub fn glass_slider_labeled(
+    ui: &mut egui::Ui,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    width: f32,
+    p: &Palette,
+    label: impl Fn(f32) -> String,
+) -> egui::Response {
     let (min, max) = (*range.start(), *range.end());
-    let (rect, mut response) = ui.allocate_exact_size(Vec2::new(width, 26.0), egui::Sense::click_and_drag());
+    let (rect, mut response) = ui.allocate_exact_size(Vec2::new(width, 30.0), egui::Sense::click_and_drag());
 
     let mut v = value.clamp(min, max);
     if response.is_pointer_button_down_on() || response.dragged() {
@@ -251,15 +283,21 @@ pub fn glass_slider(
         }
     }
 
+    let hover_t = response.hovered().then(|| {
+        response
+            .hover_pos()
+            .map(|pos| ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0))
+    }).flatten();
+
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
-        let track_h = if p.is_dark { 6.0 } else { 6.0 };
+        let track_h = 8.0;
         let center_y = rect.center().y;
         let track_rect = egui::Rect::from_min_size(
             egui::pos2(rect.left(), center_y - track_h / 2.0),
             Vec2::new(rect.width(), track_h),
         );
-        let track_r = egui::CornerRadius::same(6);
+        let track_r = egui::CornerRadius::same(8);
         painter.rect_filled(track_rect, track_r, p.slider_track);
 
         let t = if max > min { ((v - min) / (max - min)).clamp(0.0, 1.0) } else { 0.0 };
@@ -269,10 +307,50 @@ pub fn glass_slider(
             painter.rect_filled(fill_rect, track_r, p.accent);
         }
 
-        // Handle
+        // Hover preview bubble on the seek bar.
+        if let Some(ht) = hover_t {
+            if response.hovered() || response.dragged() {
+                let hv = min + ht * (max - min);
+                let label_text = label(hv);
+                let bubble_x = (rect.left() + rect.width() * ht).clamp(rect.left() + 22.0, rect.right() - 22.0);
+                let bubble_center = egui::pos2(bubble_x, rect.top() - 6.0);
+                let galley = painter.layout_no_wrap(
+                    label_text,
+                    egui::FontId::monospace(11.0),
+                    p.text,
+                );
+                let bsize = galley.size() + Vec2::new(10.0, 4.0);
+                let brect = egui::Rect::from_center_size(bubble_center - Vec2::new(0.0, bsize.y / 2.0), bsize);
+                painter.rect_filled(brect, egui::CornerRadius::same(6), p.badge);
+                painter.rect_stroke(
+                    brect,
+                    egui::CornerRadius::same(6),
+                    Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 40)),
+                    egui::StrokeKind::Inside,
+                );
+                let text_pos = brect.center() - galley.size() / 2.0;
+                painter.galley(text_pos, galley, p.text);
+
+                // faint vertical guide line at the preview position
+                let gx = rect.left() + rect.width() * ht;
+                painter.line_segment(
+                    [egui::pos2(gx, rect.top()), egui::pos2(gx, rect.bottom())],
+                    Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 46)),
+                );
+            }
+        }
+
+        // Handle with glow ring
         let hx = rect.left() + rect.width() * t;
-        let handle_radius = 9.0;
+        let hx = hx.clamp(rect.left() + 8.0, rect.right() - 8.0);
+        let handle_radius = 10.0;
         let handle_center = egui::pos2(hx, center_y);
+        let glow = if response.hovered() || response.dragged() { 120u8 } else { 70u8 };
+        painter.circle_filled(
+            handle_center,
+            handle_radius + 4.0,
+            Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), glow),
+        );
         painter.circle_filled(handle_center, handle_radius, p.slider_thumb);
         painter.circle_stroke(
             handle_center,
@@ -296,20 +374,20 @@ pub fn paint_backdrop(p: &Palette, rect: egui::Rect, ui: &egui::Ui) {
     // Offsets are fractions of the window size for the base blob position.
     let blobs: [(&[u8], f32, [f32; 2], f32); 6] = if p.is_dark {
         [
-            (&[0x4a, 0x62, 0x9a], 0.42, [0.06, 0.22], 0.34), // blue top-left
-            (&[0x6a, 0x74, 0x84], 0.34, [0.10, 0.86], 0.38), // cool grey bottom-left
-            (&[0x3a, 0x4a, 0x78], 0.44, [0.90, 0.14], 0.40), // blue top-right
-            (&[0x86, 0x76, 0x48], 0.26, [0.86, 0.92], 0.32), // warm amber bottom-right
-            (&[0x58, 0x5c, 0x66], 0.36, [0.50, 0.50], 0.50), // centre grey
-            (&[0x12, 0x14, 0x18], 0.45, [0.50, 0.50], 0.80), // vignette
+            (&[0x3d, 0x6e, 0xd8], 0.50, [0.06, 0.22], 0.34), // saturated blue top-left
+            (&[0x7a, 0x86, 0x9c], 0.40, [0.10, 0.86], 0.38), // cool grey bottom-left
+            (&[0x36, 0x52, 0xa8], 0.52, [0.90, 0.14], 0.40), // blue top-right
+            (&[0xb8, 0x8a, 0x40], 0.34, [0.86, 0.92], 0.32), // warm amber bottom-right
+            (&[0x68, 0x6e, 0x7c], 0.42, [0.50, 0.50], 0.50), // centre grey
+            (&[0x10, 0x12, 0x16], 0.45, [0.50, 0.50], 0.80), // vignette
         ]
     } else {
         [
-            (&[0xb8, 0xcb, 0xea], 0.60, [0.06, 0.22], 0.34),
-            (&[0xcf, 0xd4, 0xdd], 0.60, [0.10, 0.86], 0.38),
-            (&[0xb5, 0xc7, 0xe2], 0.62, [0.90, 0.14], 0.40),
-            (&[0xf0, 0xe2, 0xc0], 0.42, [0.86, 0.92], 0.32),
-            (&[0xc8, 0xcd, 0xd5], 0.50, [0.50, 0.50], 0.50),
+            (&[0xa7, 0xc4, 0xf0], 0.70, [0.06, 0.22], 0.34),
+            (&[0xcf, 0xd4, 0xdd], 0.68, [0.10, 0.86], 0.38),
+            (&[0xa8, 0xc2, 0xee], 0.72, [0.90, 0.14], 0.40),
+            (&[0xf2, 0xdd, 0xa8], 0.50, [0.86, 0.92], 0.32),
+            (&[0xc8, 0xcd, 0xd5], 0.55, [0.50, 0.50], 0.50),
             (&[0xf4, 0xf6, 0xf8], 0.55, [0.50, 0.50], 0.80),
         ]
     };
@@ -330,4 +408,36 @@ pub fn paint_backdrop(p: &Palette, rect: egui::Rect, ui: &egui::Ui) {
         .with_blur_width((size * 0.35).max(40.0));
         painter.add(egui::epaint::Shape::from(blob));
     }
+
+    // Accent glow: a soft radial tint derived from the current accent color,
+    // behind the logo (top-left) and the active control area (bottom-center).
+    paint_accent_glow(&painter, rect, p);
+}
+
+/// Soft blurred glow using the accent color, so switching accents visibly lights
+/// up the whole UI. Placed behind the sidebar logo and around the player bar.
+fn paint_accent_glow(painter: &egui::Painter, rect: egui::Rect, p: &Palette) {
+    let a = p.accent;
+    let strength = if p.is_dark { 0.16 } else { 0.22 };
+    // Top-left glow behind logo
+    let logo_center = egui::pos2(rect.left() + rect.width() * 0.08, rect.top() + rect.height() * 0.10);
+    let logo_size = rect.width() * 0.42;
+    let logo = RectShape::filled(
+        egui::Rect::from_center_size(logo_center, Vec2::splat(logo_size)),
+        logo_size / 2.0,
+        Color32::from_rgba_unmultiplied(a.r(), a.g(), a.b(), (strength * 255.0) as u8),
+    )
+    .with_blur_width(logo_size * 0.55);
+    painter.add(egui::epaint::Shape::from(logo));
+
+    // Bottom-center glow around the transport controls
+    let ctl_center = egui::pos2(rect.center().x, rect.bottom() - rect.height() * 0.12);
+    let ctl_size = rect.width() * 0.30;
+    let ctl = RectShape::filled(
+        egui::Rect::from_center_size(ctl_center, Vec2::splat(ctl_size)),
+        ctl_size / 2.0,
+        Color32::from_rgba_unmultiplied(a.r(), a.g(), a.b(), (strength * 0.8 * 255.0) as u8),
+    )
+    .with_blur_width(ctl_size * 0.6);
+    painter.add(egui::epaint::Shape::from(ctl));
 }

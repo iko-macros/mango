@@ -14,6 +14,7 @@ pub enum Icon {
     Pause,
     Next,
     Search,
+    #[allow(dead_code)]
     Note,
 }
 

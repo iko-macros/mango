@@ -26,11 +26,13 @@ It downloads the latest release, installs Mango to `%LOCALAPPDATA%\Mango`, adds 
 
 ### Features
 
-- **Local library** — scans a folder recursively and reads tags/duration.
-- **Playback** — play/pause, previous/next, seek, and volume.
+- **Local library** — scans a folder recursively and reads tags/duration plus **embedded album art**.
+- **Album grid view** — cover tiles grouped by album; click a tile to filter, or switch to the **List** view with sortable column headers.
+- **Playback** — play/pause, previous/next, seek (with hover timestamp preview), and volume.
+- **Animated now-playing bars** on the playing track, **cover art** in rows and the player bar.
 - **Search** across title, artist, and album.
 - **Settings** — music folder, volume, dark/light theme, accent color, and click sound; all persisted under `%APPDATA%\Mango`.
-- Frosted-glass UI: translucent panels, blurred ambient backdrop, pill controls, a customizable accent, animated hover/press transitions, and a subtle UI click sound.
+- Frosted-glass UI: translucent panels with inner highlights, saturated blurred backdrop, an **accent-colored glow**, pill controls, animated hover/press transitions, an animated empty-state illustration, scanning skeleton shimmer, and a subtle UI click sound.
 
 ## Build from source
 

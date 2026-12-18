@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use lofty::picture::PictureType;
 use lofty::prelude::*;
 use lofty::probe::Probe;
 
@@ -15,6 +16,8 @@ pub struct Track {
     pub artist: String,
     pub album: String,
     pub duration: Duration,
+    /// Raw bytes of the embedded front cover image, if any.
+    pub cover: Option<Vec<u8>>,
 }
 
 impl Track {
@@ -48,12 +51,22 @@ impl Track {
 
         let duration = tagged.properties().duration();
 
+        // Prefer the front cover; fall back to any embedded picture.
+        let cover = tag.and_then(|t| {
+            let pics = t.pictures();
+            pics.iter()
+                .find(|p| matches!(p.pic_type(), PictureType::CoverFront))
+                .or_else(|| pics.first())
+                .map(|p| p.data().to_vec())
+        });
+
         Some(Self {
             path,
             title,
             artist,
             album,
             duration,
+            cover,
         })
     }
 

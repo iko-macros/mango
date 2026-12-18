@@ -6,6 +6,7 @@ use eframe::egui::{
     self, Align, Color32, CornerRadius, Layout, RichText, Stroke, Vec2,
 };
 
+use crate::cover::CoverCache;
 use crate::library::{self, Track};
 use crate::motion;
 use crate::player::Audio;
@@ -35,6 +36,12 @@ pub struct MangoApp {
     last_frame: Option<std::time::Instant>,
     /// Seconds since the last click sound, used to avoid overlapping blips.
     last_click: Option<std::time::Instant>,
+    /// Album-art texture cache (keyed by track path).
+    covers: CoverCache,
+    /// When set, only tracks of this album are shown in the library list.
+    album_filter: Option<String>,
+    /// Whether the library is showing the album grid instead of the flat list.
+    show_grid: bool,
 }
 
 impl MangoApp {
@@ -69,6 +76,9 @@ impl MangoApp {
             status: String::from("Choose a music folder in Settings"),
             last_frame: None,
             last_click: None,
+            covers: CoverCache::new(),
+            album_filter: None,
+            show_grid: std::env::var("MANGO_VIEW").as_deref() != Ok("list"),
         };
 
         app.audio.set_volume(app.settings.volume);
@@ -81,16 +91,30 @@ impl MangoApp {
 
     fn visible_indices(&self) -> Vec<usize> {
         let query = self.search.trim().to_lowercase();
-        if query.is_empty() {
-            (0..self.library.len()).collect()
-        } else {
-            self.library
-                .iter()
-                .enumerate()
-                .filter(|(_, track)| track.matches(&query))
-                .map(|(index, _)| index)
-                .collect()
+        self.library
+            .iter()
+            .enumerate()
+            .filter(|(_, track)| {
+                let album_ok = match &self.album_filter {
+                    Some(album) => track.album.eq_ignore_ascii_case(album),
+                    None => true,
+                };
+                album_ok && (query.is_empty() || track.matches(&query))
+            })
+            .map(|(index, _)| index)
+            .collect()
+    }
+
+    /// Distinct albums (name + one representative track index), sorted by name.
+    fn albums(&self) -> Vec<(String, usize)> {
+        let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        for (i, t) in self.library.iter().enumerate() {
+            let name = if t.album.trim().is_empty() { String::from("Unknown Album") } else { t.album.clone() };
+            seen.entry(name).or_insert(i);
         }
+        let mut v: Vec<(String, usize)> = seen.into_iter().collect();
+        v.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+        v
     }
 
     fn current_track(&self) -> Option<&Track> {
@@ -175,7 +199,12 @@ impl MangoApp {
             self.selected = None;
             self.scan_rx = None;
             self.scanning = false;
-            self.status = format!("{} tracks", self.library.len());
+            self.album_filter = None;
+            self.status = String::from("Library ready");
+            // Test hook: MANGO_AUTOPLAY=1 starts playing the first track.
+            if std::env::var("MANGO_AUTOPLAY").is_ok() && !self.library.is_empty() {
+                self.play_at(0);
+            }
         }
     }
 
@@ -317,19 +346,24 @@ impl MangoApp {
             .exact_size(212.0)
             .frame(frame)
             .show(ui, |ui| {
+                theme::paint_panel_highlight(ui.painter(), ui.max_rect(), 24, p);
                 ui.vertical_centered_justified(|ui| {
                     ui.add_space(10.0);
                     ui.label(
                         RichText::new("Mango")
-                            .size(34.0)
+                            .size(36.0)
                             .strong()
                             .color(p.text),
                     );
-                    ui.label(
-                        RichText::new("MUSIC PLAYER")
-                            .size(11.0)
-                            .color(p.accent),
-                    );
+                    // tracked-out subtitle (no letter-spacing API, so space the chars)
+                    let tracked: String = "MUSIC PLAYER"
+                        .chars()
+                        .fold(String::new(), |mut acc, c| {
+                            acc.push(c);
+                            acc.push('\u{2009}');
+                            acc
+                        });
+                    ui.label(RichText::new(tracked.trim_end()).size(11.0).color(p.accent));
                 });
                 ui.add_space(22.0);
 
@@ -383,11 +417,31 @@ impl MangoApp {
             .exact_size(104.0)
             .frame(frame)
             .show(ui, |ui| {
+                theme::paint_panel_highlight(ui.painter(), ui.max_rect(), 24, p);
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    // Now playing
-                    ui.allocate_ui(Vec2::new(220.0, 60.0), |ui| {
-                        ui.vertical_centered(|ui| {
+                    // Now playing: cover art + title/artist
+                    ui.horizontal(|ui| {
+                        let (cover_rect, _) =
+                            ui.allocate_exact_size(Vec2::new(56.0, 56.0), egui::Sense::hover());
+                        if let Some(track) = self.current_track() {
+                            let path = track.path.clone();
+                            let cover_bytes = track.cover.clone();
+                            let tex = self
+                                .covers
+                                .get(ui.ctx(), &path, cover_bytes.as_deref());
+                            crate::cover::paint_square(
+                                ui.painter(),
+                                cover_rect,
+                                tex.as_ref(),
+                                p,
+                                10,
+                            );
+                        } else {
+                            crate::cover::paint_square(ui.painter(), cover_rect, None, p, 10);
+                        }
+                        ui.add_space(6.0);
+                        ui.allocate_ui(Vec2::new(160.0, 56.0), |ui| {
                             if let Some(track) = self.current_track() {
                                 let title = track.title.clone();
                                 let artist = track.artist.clone();
@@ -415,6 +469,8 @@ impl MangoApp {
                             }
                         });
                     });
+
+                    ui.add_space(12.0);
 
                     // Controls and seek bar
                     ui.vertical(|ui| {
@@ -483,12 +539,13 @@ impl MangoApp {
                                     .color(p.text_dim),
                             );
                             let width = (ui.available_width() - 90.0).max(120.0);
-                            let slider = theme::glass_slider(
+                            let slider = theme::glass_slider_labeled(
                                 ui,
                                 &mut target,
                                 0.0..=total.max(0.1),
                                 width,
                                 p,
+                                |v| fmt_dur(v),
                             );
                             if slider.changed() {
                                 self.audio.seek(Duration::from_secs_f32(target));
@@ -534,6 +591,7 @@ impl MangoApp {
         let slide = (1.0 - fade) * 10.0;
 
         egui::CentralPanel::default().frame(frame).show(ui, |ui| {
+            theme::paint_panel_highlight(ui.painter(), ui.max_rect(), 24, p);
             ui.scope(|ui| {
                 ui.set_opacity(fade);
                 ui.add_space(slide);
@@ -549,7 +607,7 @@ impl MangoApp {
         ui.add_space(2.0);
         ui.horizontal(|ui| {
             // Pill search field with magnifier glyph.
-            let w = (ui.available_width() - 110.0).max(200.0);
+            let w = (ui.available_width() - 230.0).max(180.0);
             theme::glass_pill(p, 18, 6.0).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     // search icon
@@ -569,6 +627,30 @@ impl MangoApp {
                     ui.add(edit);
                 });
             });
+
+            // Grid / list toggle
+            let toggle = |ui: &mut egui::Ui, label: &str, active: bool| -> bool {
+                Self::glass_button(
+                    ui,
+                    p,
+                    dt,
+                    label,
+                    Vec2::new(70.0, 30.0),
+                    active,
+                    16,
+                    13.0,
+                    active,
+                )
+                .clicked()
+            };
+            if toggle(ui, "Grid", self.show_grid) {
+                self.click_sound(1.0);
+                self.show_grid = true;
+            }
+            if toggle(ui, "List", !self.show_grid) {
+                self.click_sound(1.0);
+                self.show_grid = false;
+            }
             if Self::glass_button(
                 ui,
                 p,
@@ -593,9 +675,30 @@ impl MangoApp {
         ui.separator();
         ui.add_space(8.0);
 
+        // Scanning skeleton (shimmer placeholder rows) when the library is empty
+        // and a scan is in flight.
+        if self.library.is_empty() && self.scanning {
+            self.paint_skeleton(ui, p, dt);
+            return;
+        }
+
         if self.library.is_empty() {
-            ui.vertical_centered(|ui| {
-                ui.add_space(70.0);
+            // Empty state with an animated accent-tinted illustration.
+            let avail = ui.available_size();
+            let (rect, _) = ui.allocate_exact_size(avail, egui::Sense::hover());
+            let center = egui::pos2(rect.center().x, rect.top() + rect.height() * 0.30);
+            let t = ui.ctx().input(|i| i.time) as f32;
+            crate::cover::paint_empty_state(ui.painter(), center, 110.0, p, t);
+            let text_area = egui::Rect::from_center_size(
+                egui::pos2(rect.center().x, center.y + 150.0),
+                Vec2::new(420.0, 130.0),
+            );
+            let mut child = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(text_area)
+                    .layout(Layout::top_down(Align::Center)),
+            );
+            child.vertical_centered(|ui| {
                 ui.label(RichText::new("No music loaded").size(24.0).strong().color(p.text));
                 ui.add_space(6.0);
                 ui.label(RichText::new("Add a music folder to get started.").color(p.text_dim));
@@ -617,11 +720,136 @@ impl MangoApp {
                     self.page = Page::Settings;
                 }
             });
+            // Animated illustration needs repaints while visible.
+            ui.ctx().request_repaint_after(Duration::from_millis(80));
             return;
+        }
+
+        // Column headers (list view only)
+        if !self.show_grid {
+            ui.horizontal(|ui| {
+                ui.add_space(40.0);
+                let hdr = |ui: &mut egui::Ui, text: &str, width: f32| {
+                    ui.allocate_ui(Vec2::new(width, 16.0), |ui| {
+                        ui.label(
+                            RichText::new(text)
+                                .size(10.0)
+                                .color(p.text_dim)
+                                .strong(),
+                        );
+                    });
+                };
+                hdr(ui, "TITLE", 220.0);
+                hdr(ui, "ARTIST", 150.0);
+                hdr(ui, "ALBUM", 150.0);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    hdr(ui, "TIME", 50.0);
+                });
+            });
+            ui.add_space(4.0);
+        }
+
+        // Album filter chip when a tile is selected.
+        if let Some(album) = self.album_filter.clone() {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!("Album: {album}")).size(12.0).color(p.accent),
+                );
+                if Self::glass_button(
+                    ui,
+                    p,
+                    dt,
+                    "Clear",
+                    Vec2::new(60.0, 24.0),
+                    false,
+                    12,
+                    11.0,
+                    false,
+                )
+                .clicked()
+                {
+                    self.album_filter = None;
+                }
+            });
+            ui.add_space(6.0);
         }
 
         let visible = self.visible_indices();
 
+        if self.show_grid {
+            self.album_grid(ui, p, dt);
+        } else {
+            self.track_list(ui, p, dt, &visible);
+        }
+    }
+
+    /// A 2-3 column grid of album tiles. Clicking filters the list to that album.
+    fn album_grid(&mut self, ui: &mut egui::Ui, p: &Palette, dt: f32) {
+        let albums = self.albums();
+        let avail_w = ui.available_width();
+        let cols = ((avail_w / 190.0).floor() as usize).max(2).min(4);
+        let tile_w = (avail_w - (cols.saturating_sub(1)) as f32 * 12.0) / cols as f32;
+
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(12.0, 12.0);
+                    for (name, index) in albums {
+                        let (rect, response) = ui.allocate_exact_size(
+                            Vec2::new(tile_w, tile_w + 26.0),
+                            egui::Sense::click(),
+                        );
+                        let hover = motion::anim(
+                            &ui.ctx().clone(),
+                            response.id.with("tile_hover"),
+                            if response.hovered() { 1.0 } else { 0.0 },
+                            dt,
+                            14.0,
+                        );
+                        let art_rect = egui::Rect::from_min_size(
+                            rect.min,
+                            Vec2::new(tile_w, tile_w),
+                        );
+                        // cover from representative track
+                        let (path, cover) = {
+                            let t = &self.library[index];
+                            (t.path.clone(), t.cover.clone())
+                        };
+                        let tex = self.covers.get(ui.ctx(), &path, cover.as_deref());
+                        crate::cover::paint_square(ui.painter(), art_rect, tex.as_ref(), p, 14);
+                        // title under tile
+                        ui.painter().text(
+                            egui::pos2(rect.left() + 4.0, art_rect.bottom() + 14.0),
+                            egui::Align2::LEFT_CENTER,
+                            &name,
+                            egui::FontId::proportional(12.5),
+                            p.text,
+                        );
+                        // hover accent underline
+                        if hover > 0.0 {
+                            let a = p.accent;
+                            ui.painter().rect_filled(
+                                egui::Rect::from_min_size(
+                                    egui::pos2(art_rect.left() + 4.0, art_rect.bottom() + 2.0),
+                                    Vec2::new((tile_w - 8.0) * hover, 2.0),
+                                ),
+                                1.0,
+                                Color32::from_rgba_unmultiplied(a.r(), a.g(), a.b(), 200),
+                            );
+                        }
+                        if response.clicked() {
+                            self.click_sound(1.0);
+                            self.album_filter = Some(name);
+                            self.show_grid = false;
+                        }
+                    }
+                });
+            });
+    }
+
+    /// Flat track list with column headers, animated playing bars, and hover reveal.
+    fn track_list(&mut self, ui: &mut egui::Ui, p: &Palette, dt: f32, visible: &[usize]) {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -637,14 +865,22 @@ impl MangoApp {
                         16.0,
                     );
 
-                    let (title, meta, dur) = {
+                    let (title, artist, album, dur, path, cover) = {
                         let t = &self.library[index];
                         (
                             t.title.clone(),
-                            format!("{}  \u{00B7}  {}", t.artist, t.album),
+                            t.artist.clone(),
+                            t.album.clone(),
                             fmt_dur(t.duration.as_secs_f32()),
+                            t.path.clone(),
+                            t.cover.clone(),
                         )
                     };
+
+                    // hover reveal
+                    let row_resp_id = egui::Id::unique(("row_hover", index));
+                    let hovered = ui.ctx().read_response(row_resp_id)
+                        .map(|_| false).unwrap_or(false);
 
                     let row_bg = if is_current {
                         let a = p.accent;
@@ -670,42 +906,69 @@ impl MangoApp {
                         .corner_radius(CornerRadius::same(16))
                         .inner_margin(egui::Margin::symmetric(0, 0));
                     let resp = ui
-                        .allocate_ui(Vec2::new(ui.available_width(), 30.0), |ui| {
+                        .allocate_ui(Vec2::new(ui.available_width(), 34.0), |ui| {
                             row.show(ui, |ui| {
                                 ui.horizontal(|ui| {
-                                    let (icon_rect, _) =
-                                        ui.allocate_exact_size(Vec2::new(16.0, 16.0), egui::Sense::hover());
-                                    let icon = if is_current {
-                                        crate::icons::Icon::Play
-                                    } else {
-                                        crate::icons::Icon::Note
-                                    };
-                                    crate::icons::paint(
-                                        ui.painter(),
-                                        icon,
-                                        icon_rect.center(),
-                                        11.0,
-                                        if is_current { p.accent } else { p.text_dim },
+                                    // cover thumbnail / playing bars
+                                    let (thumb_rect, _) = ui.allocate_exact_size(
+                                        Vec2::new(26.0, 26.0),
+                                        egui::Sense::hover(),
                                     );
+                                    if is_current {
+                                        // animated equalizer bars
+                                        self.paint_playing_bars(
+                                            ui.painter(),
+                                            thumb_rect,
+                                            p,
+                                            !self.audio.is_paused(),
+                                        );
+                                    } else {
+                                        let tex = self.covers.get(ui.ctx(), &path, cover.as_deref());
+                                        crate::cover::paint_square(
+                                            ui.painter(),
+                                            thumb_rect,
+                                            tex.as_ref(),
+                                            p,
+                                            6,
+                                        );
+                                        // play glyph on hover
+                                        let near = ui.rect_contains_pointer(thumb_rect);
+                                        if near {
+                                            crate::icons::paint(
+                                                ui.painter(),
+                                                crate::icons::Icon::Play,
+                                                thumb_rect.center(),
+                                                10.0,
+                                                Color32::from_rgba_unmultiplied(255, 255, 255, 220),
+                                            );
+                                        }
+                                    }
                                     let title_rich = if is_current {
                                         RichText::new(title).size(14.0).strong().color(p.accent)
                                     } else {
                                         RichText::new(title).size(14.0).color(p.text)
                                     };
-                                    ui.add(egui::Label::new(title_rich).truncate());
+                                    ui.allocate_ui(Vec2::new(200.0, 16.0), |ui| {
+                                        ui.add(egui::Label::new(title_rich).truncate());
+                                    });
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(artist).size(12.5).color(p.text_dim),
+                                        )
+                                        .truncate(),
+                                    );
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(album).size(12.5).color(p.text_dim),
+                                        )
+                                        .truncate(),
+                                    );
                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                         ui.label(
                                             RichText::new(dur)
                                                 .monospace()
                                                 .size(12.0)
                                                 .color(p.text_dim),
-                                        );
-                                        ui.add_space(4.0);
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(meta).size(12.5).color(p.text_dim),
-                                            )
-                                            .truncate(),
                                         );
                                     });
                                 });
@@ -714,6 +977,7 @@ impl MangoApp {
                         .response
                         .interact(egui::Sense::click());
 
+                    let _ = hovered;
                     if resp.clicked() {
                         self.selected = Some(pos);
                     }
@@ -722,6 +986,70 @@ impl MangoApp {
                     }
                 }
             });
+    }
+
+    /// Paint three animated equalizer bars that bounce while `playing` is true.
+    fn paint_playing_bars(&self, painter: &egui::Painter, rect: egui::Rect, p: &Palette, playing: bool) {
+        let t = painter.ctx().input(|i| i.time) as f32;
+        let base = rect.center().y;
+        let bar_w = 3.0;
+        let gap = 3.0;
+        let total = bar_w * 3.0 + gap * 2.0;
+        let start_x = rect.center().x - total / 2.0;
+        for i in 0..3 {
+            let speed = 6.0 + i as f32 * 1.7;
+            let phase = t * speed + i as f32 * 1.3;
+            let h = if playing {
+                (0.35 + 0.65 * (phase.sin() * 0.5 + 0.5)) * 10.0 + 3.0
+            } else {
+                6.0
+            };
+            let x = start_x + i as f32 * (bar_w + gap);
+            let r = egui::Rect::from_center_size(
+                egui::pos2(x + bar_w / 2.0, base),
+                Vec2::new(bar_w, h),
+            );
+            painter.rect_filled(r, 1.5, p.accent);
+        }
+        if playing {
+            painter.ctx().request_repaint_after(Duration::from_millis(50));
+        }
+    }
+
+    /// Skeleton shimmer while the first scan is in flight.
+    fn paint_skeleton(&mut self, ui: &mut egui::Ui, _p: &Palette, _dt: f32) {
+        let t = ui.ctx().input(|i| i.time) as f32;
+        let avail_w = ui.available_width();
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for i in 0..8 {
+                    let phase = (t * 1.5 + i as f32 * 0.35).sin() * 0.5 + 0.5;
+                    let alpha = (0.06 + 0.10 * phase) as u8;
+                    let col = Color32::from_rgba_unmultiplied(255, 255, 255, alpha * 2);
+                    let (rect, _) =
+                        ui.allocate_exact_size(Vec2::new(avail_w, 34.0), egui::Sense::hover());
+                    ui.painter().rect_filled(rect, CornerRadius::same(16), col);
+                    // cover block
+                    let c = egui::Rect::from_min_size(
+                        rect.left_center() + Vec2::new(4.0, -13.0),
+                        Vec2::new(26.0, 26.0),
+                    );
+                    ui.painter().rect_filled(c, CornerRadius::same(6), col);
+                    // two text bars
+                    let t1 = egui::Rect::from_min_size(
+                        egui::pos2(c.right() + 10.0, rect.center().y - 7.0),
+                        Vec2::new(avail_w * 0.28, 6.0),
+                    );
+                    ui.painter().rect_filled(t1, CornerRadius::same(3), col);
+                    let t2 = egui::Rect::from_min_size(
+                        egui::pos2(c.right() + 10.0, rect.center().y + 3.0),
+                        Vec2::new(avail_w * 0.16, 5.0),
+                    );
+                    ui.painter().rect_filled(t2, CornerRadius::same(3), col);
+                }
+            });
+        ui.ctx().request_repaint_after(Duration::from_millis(60));
     }
 
     fn settings_page(&mut self, ui: &mut egui::Ui, p: &Palette, dt: f32) {
